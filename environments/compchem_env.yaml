@@ -12,16 +12,15 @@ channels:
   - conda-forge
   - nodefaults
 dependencies:
-  - python>=3.13,<3.14   # what the old kernel ran (matmalib needs >=3.12)
+  - python>=3.13,<3.14 
   - pip
   - ipykernel
   - numpy
   - scipy
-  - matplotlib-base      # plotting without the Qt GUI toolkit (not used in Jupyter)
+  - matplotlib      # plotting without the Qt GUI toolkit (not used in Jupyter)
   - networkx
   - colormap
   - colormaps
-  # were pip-installed on the old server; both are on conda-forge
   - py3dmol
   - tabulate
   # MPI for gmxapi (added by tljh-install-gromacs): its C++ code includes

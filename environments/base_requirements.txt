@@ -19,11 +19,19 @@ ipykernel>=7.1.0,<8
 
 # Front-end half of widgets (nglview, py3Dmol, ir_visuals_widget). Must live
 # here, in the environment that runs JupyterLab, not in the course kernels.
+#
+# A line marked "# paired" is a package that is also installed in a course
+# kernel (*_env.yaml here), where its version must match this one.
+# tljh-install-kernel and tljh_server_setup.sh refuse to run if any kernel
+# file lists a paired package with a different version range.
 jupyterlab_widgets>=3.0.5,<4
 # nglview's 3D viewer: the package carries its JupyterLab extension, so it
 # must be installed here too or viewers in the pchem2 kernel render blank.
-# Keep this range the same as nglview in pchem2_env.yaml so both halves match.
-nglview>=4.0.1,<5
+nglview>=4.0.1,<5  # paired
+# anywidget (used by ir_visuals_widget in the pchem2 kernel) also carries its
+# JupyterLab extension; without it here, its widgets fail with "Failed to load
+# model class 'AnyModel' from module 'anywidget'".
+anywidget>=0.11,<1  # paired
 
 # JupyterLab extensions
 jupyterlab-latex>=4.4.0,<5

@@ -7,6 +7,7 @@
 # Usage:
 #   sudo -E tljh-install-kernel [options] <dependency-file>
 #   sudo -E tljh-install-kernel --remove <env-name>
+#   tljh-install-kernel --check-pairs <env-file>...
 #
 # Admins only. (Source: scripts/install_kernel.sh in the setup repo;
 # tljh_server_setup.sh installs it to /usr/local/sbin.)
@@ -33,6 +34,9 @@
 #                            when you REMOVE packages from a file; a normal
 #                            re-run only adds/upgrades.
 #       --remove             Unregister the kernel and delete the env.
+#       --check-pairs        Only check the given YAML files against
+#                            base_requirements.txt (see Notes) and exit.
+#                            Needs no sudo.
 #       --dry-run            Print the commands without running them.
 #   -h, --help               Show this help.
 #
@@ -51,6 +55,12 @@
 #     over (see "Sanitize the environment" below).
 #   * Students see the new kernel after they reload JupyterLab. No hub
 #     restart is required.
+#   * Paired packages: a widget package whose JupyterLab half lives in
+#     /opt/tljh/user and whose Python half lives in the kernel (nglview,
+#     anywidget) must have the same version range in both. Such lines are
+#     marked "# paired" in base_requirements.txt. When a YAML file sits next
+#     to base_requirements.txt, this script stops before building if the
+#     YAML lists a paired package with a different range.
 
 # Re-run under bash if started with `sh script` (dash on Ubuntu ignores the
 # shebang line and can't run bash-only syntax such as {a,b} or [[ ]]).
@@ -70,6 +80,51 @@ KERNEL_DIR="$TLJH_USER_PREFIX/share/jupyter/kernels"
 usage() { sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; }
 die()   { echo "error: $*" >&2; exit 1; }
 info()  { echo "==> $*"; }
+
+# Check that every package marked "# paired" in base_requirements.txt has the
+# same version range in each given conda YAML file that lists it (in its
+# conda dependencies or its pip: section). Prints each mismatch; returns 1 if
+# there is any. Ranges are compared after removing spaces and sorting the
+# comma-separated parts, so ">=4,<5" and "<5, >=4" match.
+check_pairs() {
+    local base=$1; shift
+    python3 - "$base" "$@" <<'PY'
+import re, sys
+
+SPEC = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?(.*)$")
+
+def split(spec):
+    m = SPEC.match(spec.replace(" ", ""))
+    if not m:
+        return None, None
+    name = re.sub(r"[-_.]+", "-", m.group(1)).lower()
+    rng = ",".join(sorted(p for p in m.group(3).split(",") if p)) or "(any)"
+    return name, rng
+
+base, yamls = sys.argv[1], sys.argv[2:]
+paired = {}
+with open(base) as f:
+    for line in f:
+        if re.search(r"\s#\s*paired\b", line):
+            name, rng = split(line.split("#", 1)[0].strip())
+            if name:
+                paired[name] = rng
+
+bad = 0
+for path in yamls:
+    with open(path) as f:
+        for n, line in enumerate(f, 1):
+            m = re.match(r"^\s*-\s+([^#]+?)\s*(#.*)?$", line)
+            if not m or m.group(1).startswith(("-", "git+")) or ":" in m.group(1):
+                continue
+            name, rng = split(m.group(1))
+            if name in paired and rng != paired[name]:
+                print(f"  {name}: {base} has {paired[name]}, "
+                      f"but {path}:{n} has {rng}", file=sys.stderr)
+                bad = 1
+sys.exit(bad)
+PY
+}
 
 # Run a command, or only print it with --dry-run.
 run() {
@@ -110,7 +165,7 @@ export CONDA_ALWAYS_YES=true MAMBA_ALWAYS_YES=true   # non-interactive, any mamb
 # --- Parse arguments -------------------------------------------------------
 
 ENV_NAME="" DISPLAY_NAME="" FORMAT="" PY_VERSION=""
-RECREATE=0 REMOVE=0 DRY_RUN=0 DEP_FILE=""
+RECREATE=0 REMOVE=0 DRY_RUN=0 CHECK_ONLY=0 DEP_FILE=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -121,12 +176,26 @@ while [[ $# -gt 0 ]]; do
         -r|--recreate)     RECREATE=1; shift ;;
         --remove)          REMOVE=1; shift ;;
         --dry-run)         DRY_RUN=1; shift ;;
+        --check-pairs)     CHECK_ONLY=1; shift ;;
         -h|--help)         usage; exit 0 ;;
         --)                shift; break ;;
         -*)                usage >&2; die "unknown option: $1" ;;
         *)                 break ;;
     esac
 done
+
+if [[ $CHECK_ONLY -eq 1 ]]; then
+    [[ $# -ge 1 ]] || { usage >&2; die "--check-pairs needs at least one YAML file"; }
+    for f in "$@"; do
+        [[ -f "$f" ]] || die "file not found: $f"
+        base="$(dirname -- "$(realpath -e -- "$f")")/base_requirements.txt"
+        [[ -f "$base" ]] || die "no base_requirements.txt next to $f"
+        check_pairs "$base" "$f" \
+            || die "paired package versions differ (above); make the ranges match"
+    done
+    info "Paired package versions match."
+    exit 0
+fi
 
 if [[ $REMOVE -eq 1 ]]; then
     [[ $# -eq 1 ]] || { usage >&2; die "--remove takes exactly one env name"; }
@@ -203,6 +272,14 @@ if [[ $REMOVE -eq 1 ]]; then
     fi
     info "Done."
     exit 0
+fi
+
+# --- Paired package check ------------------------------------------------------
+
+PAIR_BASE="$(dirname "$DEP_FILE")/base_requirements.txt"
+if [[ "$FORMAT" == yaml && -f "$PAIR_BASE" ]]; then
+    check_pairs "$PAIR_BASE" "$DEP_FILE" \
+        || die "paired package versions differ (above). Make $DEP_FILE match $PAIR_BASE, then re-run (and re-install base_requirements.txt if you changed it)."
 fi
 
 # --- Build or update the environment -------------------------------------------

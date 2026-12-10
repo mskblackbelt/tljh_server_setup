@@ -154,6 +154,15 @@ done
 
 BASE_REQS="$CENV_DIR/base_requirements.txt"
 [[ -f "$BASE_REQS" ]] || die "missing $BASE_REQS"
+
+# Packages marked "# paired" in base_requirements.txt must have the same
+# version range in every course kernel file that lists them; check now,
+# before anything is installed.
+course_env_files=()
+for entry in "${COURSE_KERNELS[@]}"; do course_env_files+=("$CENV_DIR/${entry%%|*}"); done
+bash "$SCRIPT_DIR/install_kernel.sh" --check-pairs "${course_env_files[@]}" \
+    || die "fix the paired package versions in $CENV_DIR, then re-run"
+
 [[ -f "$CONFIG_SRC/jupyter_config.py" ]] || die "missing $CONFIG_SRC/jupyter_config.py"
 
 # Gaussian 16 (step 12): optional; blank skips it. Re-run later on its own
