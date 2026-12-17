@@ -26,7 +26,7 @@ http {
     log_format wscombined '$remote_addr - $remote_user [$time_local] '
                           '"$host" "$request" $status $body_bytes_sent '
                           'upgrade:"$http_upgrade" connection:"$http_connection" '
-                          'upstream:"$upstream_addr" '
+                          'upstream:"$upstream_addr" xff:"$http_x_forwarded_for" '
                           '"$http_referer" "$http_user_agent"';
     access_log /var/log/nginx/access_log wscombined;
 
@@ -35,6 +35,34 @@ http {
         default upgrade;
         ''      close;
     }
+
+    # ---- Client IP behind the campus gateway (see docs/dmz_proxy.md) ----
+    # If the access log shows the gateway's address as $remote_addr for every
+    # client, and the xff:"..." field carries the real client address,
+    # uncomment these lines and put in the gateway's address (or subnet).
+    # Every client then gets its own rate-limit bucket below, and the hubs
+    # see the real address in X-Real-IP / X-Forwarded-For.
+    # Never trust X-Forwarded-For from any address other than the gateway.
+    # set_real_ip_from  GATEWAY_IP;      # e.g. a single IP or a /29
+    # real_ip_header    X-Forwarded-For;
+    # real_ip_recursive on;
+    # ----------------------------------------------------------------------
+
+    # ---- Rate limit for login and signup form posts ----
+    # Only POSTs to /hub/login and /hub/signup are counted (an empty key is
+    # not limited), so page loads, kernels and WebSockets are never touched.
+    # Generous on purpose: a whole class (~50) may log in at once from one
+    # campus NAT address. 30/min sustained per client address, with the
+    # first 60 attempts let through at once; excess gets HTTP 429.
+    # NativeAuthenticator's per-username lockout still applies behind this.
+    map "$request_method:$uri" $hub_login_key {
+        default                              "";
+        "~^POST:/hub/(login|signup)/?$"      $binary_remote_addr;
+    }
+    limit_req_zone  $hub_login_key zone=hub_login:1m rate=30r/m;
+    limit_req       zone=hub_login burst=60 nodelay;
+    limit_req_status    429;             # rejections are logged in error.log
+    # ----------------------------------------------------
 
     # One self-signed cert for the gateway->proxy hop, with every hub's name
     # as a SAN.

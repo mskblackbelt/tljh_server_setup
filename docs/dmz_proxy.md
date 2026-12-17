@@ -74,9 +74,37 @@ curl -kI https://<HUB1_IP>/hub/login                       # hub reachable (ACL 
 
 From off campus: log in, start a kernel and run a cell (confirms WebSockets), then leave a terminal idle for more than 2 minutes. Logs: `/var/log/nginx/error.log`. SELinux denials: `sudo ausearch -m avc -ts recent`.
 
+## 6. Login rate limit and client addresses
+
+`nginx.conf` limits **POSTs** to `/hub/login` and `/hub/signup`, per client address: 30 a minute sustained, with the first 60 let through at once (`burst=60 nodelay`). Anything over that gets HTTP **429** and an `[error] ... limiting requests ... zone "hub_login"` line in `error.log`. Page loads, kernels, WebSockets and the API are not counted. The limit is generous on purpose: a class of about 50 can log in at the same moment from one campus NAT address. It slows password guessing across many usernames; NativeAuthenticator's per-username lockout still works behind it.
+
+**Check what address nginx sees.** The campus gateway ends TLS and opens its own connection to the proxy, so nginx may see the gateway's address for every visitor. Then everyone shares one bucket: a guessing script off campus could use up the class's logins. After some real traffic, on the proxy:
+
+```bash
+# Who nginx thinks the clients are ($remote_addr, first field)
+sudo awk '{print $1}' /var/log/nginx/access_log | sort | uniq -c | sort -rn | head
+# What the gateway passes along in X-Forwarded-For
+sudo grep -o 'xff:"[^"]*"' /var/log/nginx/access_log | sort | uniq -c | sort -rn | head
+```
+
+- **Many different addresses in the first list:** nginx already sees real clients. Nothing to do.
+- **One or two addresses (the gateway), and real client addresses in `xff:`:** uncomment the `set_real_ip_from` / `real_ip_header` / `real_ip_recursive` lines in your local `nginx.conf` and put the gateway's address or subnet in `set_real_ip_from` (ask the network team for the full range if the gateway has several). nginx then uses the last address in X-Forwarded-For that isn't the gateway, for the rate limit, the access log and the `X-Real-IP` header sent to the hub. Never trust a wider range than the gateway's: anyone who can reach the proxy from a trusted address could then pick their own address.
+- **One address and `xff:"-"`:** the gateway doesn't send X-Forwarded-For. Ask the network team to add it (or `X-Real-IP`, then use `real_ip_header X-Real-IP;`). Until then, think about loosening the limit or commenting out the `limit_req` line, because every client shares one bucket.
+
+After a change: `sudo nginx -t && sudo systemctl reload nginx`, then run the first command again. RHEL's nginx package includes the realip module; confirm with `nginx -V 2>&1 | grep -o http_realip_module`.
+
+To test the limit from the proxy (about 9 of 70 should come back 429; wait a few minutes afterwards for the bucket to drain, since these come from the proxy's own address):
+
+```bash
+for i in $(seq 70); do curl -sk -o /dev/null -w '%{http_code}\n' -X POST \
+  --resolve hub1.example.edu:443:127.0.0.1 https://hub1.example.edu/hub/login; done | sort | uniq -c
+```
+
+To change the numbers, edit `rate=` on `limit_req_zone` and `burst=` on `limit_req`. If a class does hit it, students see a plain 429 page; waiting a minute and trying again works.
+
 ## Adding a hub
 
-Uncomment the second `upstream` line and `server` block in your local `nginx.conf` and fill them in, add the hostname to the proxy certificate's SANs (step 3), ask the network team for steps 1.1–1.3 for the new name, set up HTTPS on the hub (step 2), then apply and test (steps 4–5).
+Uncomment the second `upstream` line and `server` block in your local `nginx.conf` and fill them in, add the hostname to the proxy certificate's SANs (step 3), ask the network team for steps 1.1–1.3 for the new name, set up HTTPS on the hub (step 2), then apply and test (steps 4–5). The login rate limit covers every hub automatically..
 
 ## Changes vs. the old single-server config
 
@@ -89,6 +117,7 @@ The old setup (until 2026) had one `server` block with a hard-coded `Host` and a
 - `client_max_body_size` goes from 20m to 100m.
 - **Fixed a latent bug.** The old `location` set its own `proxy_set_header` lines, so nginx ignored all of `proxy.conf`'s headers, including X-Real-IP and X-Forwarded-For. nginx inherits `proxy_set_header` only when the current level defines none.
 - Dropped the buffer tuning (`proxy_buffers`, `proxy_busy_buffers_size`, `proxy_temp_file_write_size`, `proxy_buffer_size`, `client_body_buffer_size`) and set `proxy_buffering off` instead, so responses stream straight through. nginx's defaults cover the rest: response headers still fit `proxy_buffer_size`'s default, and uploads bigger than `client_body_buffer_size` go to a temporary file.
+- Added a rate limit on login and signup POSTs (step 6), and an `xff:` field in the access log.
 - Dropped the copies of `origin`, `Sec-WebSocket-*` and `X-Forwarded-User` (Authorization). nginx passes client headers through by default, so copying `Authorization` was redundant.
 
 ## First-time proxy setup (done once)
@@ -140,4 +169,4 @@ The DMZ layout comes from ICIT's original request:
 
 ## Sources
 
-[JupyterHub reverse-proxy docs](https://jupyterhub.readthedocs.io/en/latest/howto/configuration/config-proxy.html), [TLJH Enable HTTPS](https://tljh.jupyter.org/en/latest/howto/admin/https.html), [nginx proxy module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html), [nginx server_name](https://nginx.org/en/docs/http/server_names.html), [nginx WebSocket proxying](https://nginx.org/en/docs/http/websocket.html).
+[JupyterHub reverse-proxy docs](https://jupyterhub.readthedocs.io/en/latest/howto/configuration/config-proxy.html), [TLJH Enable HTTPS](https://tljh.jupyter.org/en/latest/howto/admin/https.html), [nginx proxy module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html), [nginx server_name](https://nginx.org/en/docs/http/server_names.html), [nginx WebSocket proxying](https://nginx.org/en/docs/http/websocket.html), [nginx limit_req](https://nginx.org/en/docs/http/ngx_http_limit_req_module.html), [nginx realip](https://nginx.org/en/docs/http/ngx_http_realip_module.html).
