@@ -118,11 +118,16 @@ die()  { echo "error: $*" >&2; exit 1; }
 
 step "Setup questions"
 
+# Hub usernames (admins included) must match this; set as the hub's
+# username_pattern in step 3. 2-24 characters, so the Linux account
+# jupyter-<name> stays within Linux's 32-character limit. The hub refuses to
+# start if an admin name doesn't match, hence the check here.
+HUB_USERNAME_PATTERN='^[a-z][a-z0-9_-]{1,23}$'
 read -r -p "TLJH admin username(s), separated by spaces: " -a ADMIN_USERS
 [[ ${#ADMIN_USERS[@]} -gt 0 ]] || die "at least one admin username is required"
 for u in "${ADMIN_USERS[@]}"; do
-    [[ "$u" =~ ^[a-z_][a-z0-9_-]*$ ]] \
-        || die "'$u' is not a valid Linux username (lowercase letters, digits, _ or -)"
+    [[ "$u" =~ $HUB_USERNAME_PATTERN ]] \
+        || die "'$u' is not a valid hub username (2-24 characters: lowercase letters, digits, _ or -, starting with a letter)"
 done
 
 # Hub passwords for the admin accounts (set in step 3), so admins can log in
@@ -131,15 +136,16 @@ done
 # (never on a command line or in a file), and stored there only as a bcrypt
 # hash. Blank skips an admin (e.g. one whose password is already set; a
 # skipped admin signs up at /hub/signup instead). On a re-run, entering a
-# password resets it.
-ADMIN_MIN_PASSWORD=8
+# password resets it. HUB_MIN_PASSWORD is also the hub's minimum for every
+# sign-up and password change (step 3), so admins and users get one rule.
+HUB_MIN_PASSWORD=10
 declare -A ADMIN_PASSWORDS=()
 for u in "${ADMIN_USERS[@]}"; do
     while true; do
         IFS= read -r -s -p "Hub password for admin '$u' (blank to skip): " pw1; echo
         [[ -n "$pw1" ]] || break
-        if (( ${#pw1} < ADMIN_MIN_PASSWORD )); then
-            echo "  Use at least $ADMIN_MIN_PASSWORD characters."; continue
+        if (( ${#pw1} < HUB_MIN_PASSWORD )); then
+            echo "  Use at least $HUB_MIN_PASSWORD characters."; continue
         fi
         IFS= read -r -s -p "Type it again: " pw2; echo
         if [[ "$pw1" == "$pw2" ]]; then ADMIN_PASSWORDS[$u]=$pw1; break; fi
@@ -405,6 +411,8 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
 #                          approval; NativeAuthenticator checks that first.
 #   check_common_password  refuse sign-ups with common passwords ("qwerty",
 #                          "123456", ...)
+# The other sign-in settings (password length, lockout, email, terms of
+# use) are set with tljh-config right after the install, below.
 # After installing, the same settings are applied again and the hub
 # reloaded, which also covers a config.yaml left by an earlier install.
 # Admin usernames are approved automatically when they sign up, so sign up
@@ -431,6 +439,28 @@ curl -fsSL https://tljh.jupyter.org/bootstrap.py \
 sudo tljh-config set auth.type nativeauthenticator.NativeAuthenticator
 sudo tljh-config set auth.NativeAuthenticator.allow_all true
 sudo tljh-config set auth.NativeAuthenticator.check_common_password true
+
+# Login hardening (NativeAuthenticator options, see
+# https://native-authenticator.readthedocs.io/en/latest/options.html):
+#   minimum_password_length  sign-ups and password changes need at least
+#                            HUB_MIN_PASSWORD characters (existing passwords
+#                            keep working)
+#   allowed_failed_logins    5 wrong passwords in a row block that username
+#   seconds_before_next_try  for 10 minutes. Counted per username in the
+#                            hub's memory, so a hub restart clears it.
+#   ask_email_on_signup      sign-up asks for an email address, shown next to
+#                            the username at /hub/authorize
+#   tos                      sign-up needs the acceptable-use box ticked
+#                            (checked in the browser, not by the hub)
+#   username_pattern         (a JupyterHub setting) usernames must match
+#                            HUB_USERNAME_PATTERN, at sign-up and at login
+HUB_TOS='I agree to the <a href="https://www2.hunter.cuny.edu/hr/repository/updated-policies/ComputerUsePolicy.pdf" target="_blank" rel="noopener">CUNY Policy on Acceptable Use of Computer Resources</a>'
+sudo tljh-config set auth.NativeAuthenticator.minimum_password_length "$HUB_MIN_PASSWORD"
+sudo tljh-config set auth.NativeAuthenticator.allowed_failed_logins 5
+sudo tljh-config set auth.NativeAuthenticator.seconds_before_next_try 600
+sudo tljh-config set auth.NativeAuthenticator.ask_email_on_signup true
+sudo tljh-config set auth.NativeAuthenticator.tos "$HUB_TOS"
+sudo tljh-config set auth.NativeAuthenticator.username_pattern "$HUB_USERNAME_PATTERN"
 
 # Admin passwords from the setup questions. Written straight into the hub's
 # database as NativeAuthenticator's own records (bcrypt hash, approved),
@@ -465,13 +495,27 @@ ADMIN_PASSWORD_OK=()
 for u in "${!ADMIN_PASSWORDS[@]}"; do
     sudo test -f "$HUB_DB" || { echo "WARNING: $HUB_DB not found; admins must sign up at /hub/signup"; break; }
     if printf '%s\0%s\0' "$u" "${ADMIN_PASSWORDS[$u]}" \
-            | sudo "/opt/tljh/hub/bin/python" -I -c "$SET_ADMIN_PASSWORD_PY" "sqlite:///$HUB_DB" "$ADMIN_MIN_PASSWORD"; then
+            | sudo "/opt/tljh/hub/bin/python" -I -c "$SET_ADMIN_PASSWORD_PY" "sqlite:///$HUB_DB" "$HUB_MIN_PASSWORD"; then
         ADMIN_PASSWORD_OK+=("$u")
     else
         echo "WARNING: no hub password set for $u; sign up as $u at /hub/signup instead"
     fi
 done
 unset ADMIN_PASSWORDS SET_ADMIN_PASSWORD_PY
+
+# Existing hub users (e.g. on a re-run) whose names don't match
+# username_pattern can no longer log in; list them so they can be renamed on
+# the Admin page or the pattern relaxed.
+if sudo test -f "$HUB_DB"; then
+    bad_names=$(sudo "/opt/tljh/hub/bin/python" -I -c '
+import re, sqlite3, sys
+pattern = re.compile(sys.argv[2])
+db = sqlite3.connect(sys.argv[1])
+print(" ".join(n for (n,) in db.execute("SELECT name FROM users") if not pattern.match(n)))
+' "$HUB_DB" "$HUB_USERNAME_PATTERN")
+    [[ -z "$bad_names" ]] \
+        || echo "WARNING: these hub users don't match username_pattern and can't log in: $bad_names"
+fi
 
 sudo tljh-config reload hub
 echo "Login method: $(sudo tljh-config show | sed -n 's/^ *type: *//p' | head -1)"
