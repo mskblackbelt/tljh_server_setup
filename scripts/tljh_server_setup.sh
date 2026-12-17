@@ -955,7 +955,7 @@ Next steps:
      $HUB_URL/hub/change-password (or re-run this script).
   2. Work through the Testing checklist in docs/server_setup.md (kernels,
      scratch, limits and groups, GPU, exports, drop boxes, Gaussian, GROMACS).
-  3. Set up HTTPS and the DMZ proxy (see docs/server_setup.md).
+  3. Set up HTTPS and the DMZ proxy (see docs/dmz_proxy.md).
   4. Approve students at /hub/authorize as they sign up.
   5. Home folder quotas are automatic: every user without their own quota
      gets $HOME_DEFAULT_QUOTA on $HOME_DATASET (defaultuserquota), admins included,

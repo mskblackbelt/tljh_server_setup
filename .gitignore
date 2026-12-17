@@ -4,3 +4,6 @@
 __pycache__/
 __marimo__/
 *.ipynb_checkpoints
+
+# Real DMZ nginx config and site notes (templates are tracked)
+config/nginx/local/
