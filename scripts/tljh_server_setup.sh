@@ -37,8 +37,8 @@ if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 #   3. Installs TLJH with your chosen admin account(s), with sign-up and
 #      admin approval as the login method from the hub's first start.
 #   4. Installs the admin commands tljh-install-kernel, tljh-make-dropbox,
-#      tljh-install-gaussian, tljh-install-gromacs and tljh-install-uv-ty
-#      into /usr/local/sbin
+#      tljh-install-gaussian, tljh-install-gromacs, tljh-install-uv-ty and
+#      tljh-egress into /usr/local/sbin
 #      (GROMACS build settings into /usr/local/etc/tljh), and lets
 #      instructors run tljh-make-dropbox.
 #   5. Creates /etc/skel-tljh and the /srv/shared folders.
@@ -199,6 +199,11 @@ HUB_CONFIG_FILES=("$HUB_CONFIG_SRC"/*.py)
 for f in "${HUB_CONFIG_FILES[@]}"; do
     python3 -c 'import sys; compile(open(sys.argv[1]).read(), sys.argv[1], "exec")' "$f" \
         || die "syntax error in $f"
+done
+
+# tljh-egress (step 4): its command, settings template and boot service.
+for f in "$SCRIPT_DIR/tljh_egress.sh" "$CONFIG_SRC/tljh_egress.conf.example" "$CONFIG_SRC/tljh-egress.service"; do
+    [[ -f "$f" ]] || die "missing $f"
 done
 
 # GROMACS (step 13): optional. Version and build options are in
@@ -388,13 +393,14 @@ fi
 # templates/pchem/latex_report.tex), all fonts and language packs, biber,
 # latexmk, and the documentation. jupyterlab-latex uses it to build PDFs.
 # It is several GB and the slowest part of this script.
-# acl provides setfacl/getfacl, used by tljh-make-dropbox.
+# acl provides setfacl/getfacl, used by tljh-make-dropbox; nftables provides
+# nft, used by tljh-egress.
 # DEBIAN_FRONTEND=noninteractive keeps apt from stopping to ask questions.
 
 step "2/14 System packages"
 sudo apt-get update
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
-    curl git python3 python3-dev acl texlive-full
+    curl git python3 python3-dev acl nftables texlive-full
 
 # --- 3. TLJH -----------------------------------------------------------------
 # -E passes proxy settings through (as TLJH's docs recommend); -H keeps
@@ -570,6 +576,11 @@ fi
 #                          (settings: /usr/local/etc/tljh/gromacs_build.conf)
 #   tljh-install-uv-ty     admins only: sudo tljh-install-uv-ty
 #                          (uv and ty for everyone; run again to upgrade)
+#   tljh-egress            admins only: sudo tljh-egress <command>
+#                          (blocks new connections into the campus network;
+#                          settings: /etc/tljh-egress.conf). It stays off
+#                          until an admin turns it on, and a re-run of this
+#                          script keeps its settings and mode.
 #
 # Hub accounts have no Linux password, so the instructors' sudo rule is
 # NOPASSWD and limited to that one command. The script itself refuses to
@@ -585,6 +596,15 @@ sudo install -m 0755 -o root -g root "$SCRIPT_DIR/install_uv_ty.sh"    "$TOOLS_D
 sudo install -d -m 0755 -o root -g root "$TOOLS_ETC"
 sudo install -m 0644 -o root -g root "$CONFIG_SRC/gromacs_build.conf" "$CONFIG_SRC/gromacs_cache.cmake" "$TOOLS_ETC/"
 
+sudo install -m 0755 -o root -g root "$SCRIPT_DIR/tljh_egress.sh" "$TOOLS_DIR/tljh-egress"
+# Only root can read the settings: they hold real campus addresses.
+if ! sudo test -e /etc/tljh-egress.conf; then
+    sudo install -m 0600 -o root -g root "$CONFIG_SRC/tljh_egress.conf.example" /etc/tljh-egress.conf
+fi
+sudo install -m 0644 -o root -g root "$CONFIG_SRC/tljh-egress.service" /etc/systemd/system/tljh-egress.service
+sudo systemctl daemon-reload
+sudo systemctl enable tljh-egress.service
+
 sudoers_tmp=$(mktemp)
 cat > "$sudoers_tmp" <<EOF
 # Installed by tljh_server_setup.sh. Lets instructors create and repair
@@ -595,7 +615,7 @@ EOF
 sudo visudo -cqf "$sudoers_tmp" || die "generated sudoers rule failed validation"
 sudo install -m 0440 -o root -g root "$sudoers_tmp" /etc/sudoers.d/jupyterhub-instructors
 rm -f "$sudoers_tmp"
-echo "Installed tljh-install-kernel, tljh-make-dropbox, tljh-install-gaussian, tljh-install-gromacs and tljh-install-uv-ty in $TOOLS_DIR"
+echo "Installed tljh-install-kernel, tljh-make-dropbox, tljh-install-gaussian, tljh-install-gromacs, tljh-install-uv-ty and tljh-egress in $TOOLS_DIR"
 
 # --- 5. Skeleton home folder and shared folders --------------------------------
 # /srv/shared/lab_data     instructors write, everyone reads (course data:
@@ -956,7 +976,10 @@ Next steps:
   2. Work through the Testing checklist in docs/server_setup.md (kernels,
      scratch, limits and groups, GPU, exports, drop boxes, Gaussian, GROMACS).
   3. Set up HTTPS and the DMZ proxy (see docs/dmz_proxy.md).
-  4. Approve students at /hub/authorize as they sign up.
+  4. Block new connections from this server into the campus network
+     (tljh-egress; now: $(sudo cat /var/lib/tljh-egress/mode 2>/dev/null || echo off)). See docs/server_setup.md,
+     "Blocking connections into campus". Then approve students at
+     /hub/authorize as they sign up.
   5. Home folder quotas are automatic: every user without their own quota
      gets $HOME_DEFAULT_QUOTA on $HOME_DATASET (defaultuserquota), admins included,
      so give yourself more if needed. To change one user's quota:
@@ -993,6 +1016,7 @@ Admin commands (run "<command> --help" for details):
                                              $TOOLS_ETC/gromacs_build.conf)
   sudo tljh-install-uv-ty                    install/upgrade uv and ty (pinned
                                              versions; see --help)
+  sudo tljh-egress <command>                 block connections into campus
 EOT
     if [[ $UVTY_INSTALLED -eq 1 ]]; then
         cat <<EOT

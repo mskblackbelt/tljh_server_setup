@@ -287,9 +287,9 @@ It asks for the TLJH admin username(s), a hub password for each admin (typed wit
 | Step | What it does |
 | --- | --- |
 | 1 | Creates or updates the `/srv` and `/scratch` ZFS datasets (section 4) |
-| 2 | System packages: curl, git, python3, acl, full TeX Live |
+| 2 | System packages: curl, git, python3, acl, nftables, full TeX Live |
 | 3 | Installs TLJH with the admin account(s). The login method (sign up, admins approve) is written before the hub first starts, so there's no window where anyone can claim an account. On sudo-rs (Ubuntu's default sudo), also replaces TLJH's `exempt_group` sudoers line, which sudo-rs rejects (see Admin commands) |
-| 4 | Installs the admin commands (below) in `/usr/local/sbin`, GROMACS build settings in `/usr/local/etc/tljh`, and the sudo rule that lets instructors run `tljh-make-dropbox` |
+| 4 | Installs the admin commands (below) in `/usr/local/sbin`, GROMACS build settings in `/usr/local/etc/tljh`, the sudo rule that lets instructors run `tljh-make-dropbox`, and the boot service for `tljh-egress` (off until you turn it on) |
 | 5 | `/etc/skel-tljh` (new users' home template, with a `shared` link) and `/srv/shared/lab_data`, `/srv/shared/submissions` |
 | 6 | Patches TLJH so new home folders are built from `/etc/skel-tljh` (re-run after TLJH upgrades) |
 | 7 | Default limits, idle shutdown, `cron`/`at` limited to root and the admin running the script (`/etc/cron.allow`, `/etc/at.allow`), and the hub config files from `config/jupyterhub_config.d` |
@@ -328,6 +328,7 @@ It asks for the TLJH admin username(s), a hub password for each admin (typed wit
 | `/usr/local/sbin/tljh-*` | Admin commands | `scripts/*.sh` |
 | `/usr/local/bin/uv`, `uvx`, `ty` | uv and ty, for every user | `scripts/install_uv_ty.sh` (versions pinned at its top) |
 | `/usr/local/etc/tljh/` | GROMACS build settings | `config/gromacs_build.conf`, `config/gromacs_cache.cmake` |
+| `/etc/tljh-egress.conf` | Campus ranges, allowed services and SSH accounts for `tljh-egress` (kept on re-runs) | `config/tljh_egress.conf.example` |
 | `/opt/gaussian/g16`, `/scratch/g16` | Gaussian 16 and its scratch | |
 | `/opt/gromacs/<version>`, `/opt/gromacs/current` | GROMACS | |
 
@@ -342,6 +343,7 @@ Run any of them with `--help` for details.
 | `sudo tljh-install-gaussian <files>` | admins | Install or replace Gaussian 16 |
 | `sudo -E tljh-install-uv-ty [--uv-version V] [--ty-version V]` | admins | Install or upgrade uv and ty (pinned versions, or `latest`); `--no-lsp` leaves JupyterLab alone |
 | `sudo -E tljh-install-gromacs` | admins | Build or upgrade GROMACS (`--gmxapi-only` re-adds the Python API to the compchem kernel; `--allow-iommu` builds without IOMMU passthrough, see section 1) |
+| `sudo tljh-egress <command>` | admins | Block new connections from the server into campus (see [Blocking connections into campus](#blocking-connections-into-campus)) |
 
 **sudo-rs note.** Ubuntu's default `sudo` is now sudo-rs. It ignores `-E` (printing "preserving the entire environment is not supported, '-E' is ignored") and rejects TLJH's `Defaults exempt_group = jupyterhub-admins` line. Step 3 removes that line and installs `/etc/sudoers.d/jupyterhub-admins-path` (`Defaults:%jupyterhub-admins !secure_path`), so hub admins keep their own `PATH` under sudo and `sudo -E pip install ...` in a hub terminal still uses `/opt/tljh/user/bin/pip`. Other users keep `secure_path`. TLJH rewrites its sudoers file on every install or upgrade, so re-run the setup script after upgrading TLJH. To pass a specific variable through, use `sudo --preserve-env=VAR,...`.
 
@@ -365,6 +367,54 @@ Run any of them with `--help` for details.
   Add members on the Admin page (`/hub/admin`, "Groups") using hub usernames (`dwheeler`, not `jupyter-dwheeler`). Changes apply when the user's server next starts. To change the limits, edit `resource_groups.py`, re-run the script (or copy the file into `/opt/tljh/config/jupyterhub_config.d/`), then `sudo tljh-config reload hub`.
 - **Thread defaults:** `SET_THREAD_DEFAULTS` in `resource_groups.py` sets `OMP_NUM_THREADS` (and Gaussian's default processors and memory) to each server's limits.
 - **Instructors (Linux group):** for drop boxes and `lab_data`, instructors also need the Linux group: `sudo usermod -aG jupyterhub-instructors jupyter-<name>`. This is separate from the `instructors` hub group above.
+
+## Blocking connections into campus
+
+Hub users can run any program, so without a block the server is a way around the campus firewall. `tljh-egress` rejects every **new** connection from the server to campus addresses, on all ports, for every account including root. These still work:
+
+- replies to connections opened from outside, such as the reverse proxy and admins' SSH logins
+- the internet, and traffic within the server
+- campus services listed in the settings (DNS, time server)
+- SSH into campus for accounts or groups you list by hand, either anywhere or to one address only
+
+The setup script installs it switched off. Turn it on in this order:
+
+1. Fill in the settings: `sudo nano /etc/tljh-egress.conf`. Add the campus's **public** address ranges (ask the network team; include IPv6 if used), the DMZ proxy's address if it is outside them, and the campus DNS and time servers. Real addresses stay out of this repo.
+2. Log without blocking for a few days:
+
+   ```bash
+   sudo tljh-egress check
+   sudo tljh-egress log
+   sudo tljh-egress report        # who would have been blocked, and from what
+   ```
+
+   Add an `allow` line for anything the server needs, then `sudo tljh-egress reload`.
+3. Block on trial: `sudo tljh-egress enforce`. It goes back to log-only after 10 minutes by itself, and so does a reboot. Meanwhile, open a **new** SSH session and load the hub through the proxy.
+4. If both work, keep it: `sudo tljh-egress confirm`.
+
+**SSH exceptions.** The list starts empty; hub admins aren't added automatically. Changes take effect at once, without restarting anyone's server.
+
+```bash
+sudo tljh-egress allow-ssh jupyter-<name>                    # anywhere on campus
+sudo tljh-egress allow-ssh jupyter-<name> <cluster-ip>       # one machine only
+sudo tljh-egress remove-ssh jupyter-<name>                   # removes all of that account's lines
+```
+
+To give a class SSH access to one computational cluster, use a Linux group:
+
+```bash
+sudo groupadd cluster-users
+sudo usermod -aG cluster-users jupyter-<name>                # repeat for each student
+sudo tljh-egress allow-ssh @cluster-users <cluster-ip>       # add a port at the end if it isn't 22
+```
+
+Members are looked up when the rules load, so run `sudo tljh-egress reload` after changing the group. What those students can reach *from* the cluster is up to the cluster.
+
+**On several servers.** Each server has its own `/etc/tljh-egress.conf`, so one can allow a cluster that another doesn't.
+
+To undo everything: `sudo tljh-egress off` (also after a reboot). `sudo tljh-egress status` shows the current mode.
+
+**Limits.** Anyone with root, including hub admins (they have sudo), can turn it off. Users can still reach the internet, including SSH to outside machines. Connections already open when blocking starts stay open until they end. If the rules can't load at boot, the hub still starts without them; check `systemctl status tljh-egress`.
 
 ## Software
 
@@ -464,6 +514,10 @@ None of this has been run on the new server yet. Work through these after the fi
 
 - [ ] HTTPS through the DMZ proxy works from off campus ([`dmz_proxy.md`](dmz_proxy.md), section 4).
 - [ ] `chronyc sources -v` shows Reach above 0 (section 2).
+- [ ] With `tljh-egress` blocking: *(student)* `ssh <campus-host>` and `curl -m 5 https://<campus-host>` both fail at once with "No route to host", `curl -I https://pypi.org` works, and a new admin SSH login and the hub through the proxy still work.
+- [ ] After `sudo tljh-egress allow-ssh jupyter-<student>`, `ssh <campus-host>` connects for that student but `curl` to it still fails. Remove them again afterwards.
+- [ ] With a destination-limited exception (`allow-ssh jupyter-<student> <cluster-ip>`), that student can SSH to the cluster but not to another campus machine.
+- [ ] After a reboot, `sudo tljh-egress status` shows "Now: enforce".
 
 ## DMZ reverse proxy and HTTPS
 

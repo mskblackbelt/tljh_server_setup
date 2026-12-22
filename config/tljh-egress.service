@@ -1,0 +1,22 @@
+# Installed by tljh_server_setup.sh. Loads the tljh-egress rules at boot, in
+# the mode last saved by `tljh-egress log`, `confirm` or `off`.
+[Unit]
+Description=Block new connections from this server into the campus network
+Documentation=file:/etc/tljh-egress.conf
+# Before the hub, so no user's server starts first. If loading fails, the hub
+# still starts, without the block: check `systemctl status tljh-egress`.
+Before=jupyterhub.service
+# nftables.service clears every table when it starts or reloads, so load after
+# it and again whenever it does.
+After=nftables.service
+PartOf=nftables.service
+ReloadPropagatedFrom=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/tljh-egress boot
+ExecReload=/usr/local/sbin/tljh-egress boot
+
+[Install]
+WantedBy=multi-user.target

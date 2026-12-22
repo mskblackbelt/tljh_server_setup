@@ -1,0 +1,36 @@
+# Settings for tljh-egress: which campus addresses this server may not contact.
+#
+# The setup script copies this file to /etc/tljh-egress.conf if there isn't one
+# yet. Edit it THERE. This repo is public, so real addresses stay out of it.
+# After an edit:  sudo tljh-egress check && sudo tljh-egress reload
+#
+#   block <address or range>            no new connections to it, on any port
+#   allow <address> tcp|udp <port>      exception for a service this server needs
+#   ssh <who> [address [port]]          <who> may SSH to blocked addresses, or to
+#                                       just this one. <who> is an account
+#                                       (jupyter-<name>) or a Linux group
+#                                       (@<group>). Easiest to add with:
+#                                         sudo tljh-egress allow-ssh ...
+
+# Private and link-local ranges
+block 10.0.0.0/8
+block 172.16.0.0/12
+block 192.168.0.0/16
+block 100.64.0.0/10
+block 169.254.0.0/16
+block fc00::/7
+block fe80::/10
+
+# The campus's PUBLIC ranges (ask the network team; include IPv6 if used),
+# and the DMZ proxy's address if it is outside them.
+#block 192.0.2.0/24
+#block 2001:db8::/32
+
+# Campus services this server needs. `sudo tljh-egress report` shows what it uses.
+#allow 192.0.2.53 udp 53       # DNS
+#allow 192.0.2.53 tcp 53       # DNS (large replies)
+#allow 192.0.2.123 udp 123     # time server
+
+# Who may SSH into campus
+#ssh jupyter-<name>                      # anywhere on campus
+#ssh @cluster-users 192.0.2.80           # one group, to one cluster only
