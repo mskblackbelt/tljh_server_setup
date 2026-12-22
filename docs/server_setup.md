@@ -454,7 +454,7 @@ None of this has been run on the new server yet. Work through these after the fi
 
 ### GROMACS
 
-- [ ] `tljh-install-gromacs` completes, including `make check`. Confirmed Dec 2026: 2026.4 builds with CUDA 13.5 (nvcc 13.5.79, driver 620.73.04) and passes `make check` with `iommu=pt`; the same was confirmed with CUDA 13.4 in Oct 2026. Still to confirm: `import gmxapi` in the compchem kernel (a "GLIBCXX" error means the env needs `libstdcxx>=15`).
+- [ ] `tljh-install-gromacs` completes, including `make check`. Confirmed Dec 2026: 2026.4 builds with CUDA 13.5 (nvcc 13.5.79, driver 620.73.04) and passes `make check` with `iommu=pt`; the same was confirmed with CUDA 13.4 in Oct 2026. `import gmxapi` (0.5.0a1) works in the compchem kernel; a "GLIBCXX" error there would mean the env needs `libstdcxx>=15`.
 - [ ] `tljh-install-gromacs` prints "IOMMU check: 2 GPUs, peer-to-peer not blocked", and `make check` passes the multi-rank tests (`MdrunTestsTwoRanks`, `MdrunMpi2RankPmeTests`, `regressiontests/complex`); `sudo dmesg | grep -c IO_PAGE_FAULT` stays at 0.
 - [ ] `gmx --version` as a test user shows `GPU support: CUDA`.
 - [ ] *(gpu group)* A short GPU run with `gmx mdrun -ntmpi 1 -ntomp $OMP_NUM_THREADS` uses the GPU.
