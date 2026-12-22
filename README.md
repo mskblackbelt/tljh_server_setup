@@ -2,15 +2,18 @@
 
 This repository contains the setup scripts and files for creating a bare metal installation of [The Littlest JupyterHub](https://tljh.jupyter.org/) along with templates and Conda environments designed for use in the physical chemistry lab at Hunter College. The lab guides for that course [are also available](https://github.com/mskblackbelt/Chem357).
 
-The server serves undergraduate lab courses (PChem, CompChem) and light research work, with per-user limits, course kernels, Gaussian 16, GROMACS (GPU), and uv and ty (ty as the JupyterLab language server).
+The server serves undergraduate lab courses (PChem, CompChem) and light research work, with per-user limits, course kernels, Gaussian 16, GROMACS (GPU), uv and ty, and pylsp as the JupyterLab language server.
 
 ## Documentation
 
 See the [`docs`](docs/) folder:
 
-- [`docs/server_setup.md`](docs/server_setup.md): building the server, from the base system (Ubuntu, time sync, ZFS storage) through running the setup script, what gets installed where, users, limits and hub groups, software, and the **Testing** checklist.
+- [`docs/server_setup.md`](docs/server_setup.md): building the server, from the base system (Ubuntu, time sync, ZFS storage) through running the setup script and what gets installed where.
+- [`docs/gpu_setup.md`](docs/gpu_setup.md): the NVIDIA driver, CUDA toolkit, IOMMU setting and package pins.
+- [`docs/admin_guide.md`](docs/admin_guide.md): running the server: users, limits and hub groups, blocking connections into campus, SSH logins, and software.
+- [`docs/testing.md`](docs/testing.md): the testing checklist.
 - [`docs/dmz_proxy.md`](docs/dmz_proxy.md): the nginx reverse proxy in the DMZ that serves one or more hubs over HTTPS, and each hub's TLJH HTTPS settings.
-- [`docs/gaussian_setup_notes.md`](docs/gaussian_setup_notes.md): how Gaussian 16 is installed and why.
+- [`docs/gaussian_setup_notes.md`](docs/gaussian_setup_notes.md): decisions and test results behind the Gaussian 16 install.
 
 ## Quick start
 

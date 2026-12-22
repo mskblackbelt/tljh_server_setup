@@ -3,8 +3,8 @@
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 #
 # tljh-install-uv-ty - Install uv (Python package/project manager) and ty
-# (Python type checker and language server) for every user of the server, and
-# make ty the Python language server in JupyterLab. (Source:
+# (Python type checker) for every user of the server, and set up pylsp
+# (python-lsp-server) as the Python language server in JupyterLab. (Source:
 # scripts/install_uv_ty.sh in the setup repo; tljh_server_setup.sh installs it
 # to /usr/local/sbin.)
 #
@@ -13,10 +13,9 @@ if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 #
 # Options:
 #   --uv-version V   uv version to install (default 0.13.5), or "latest".
-#   --ty-version V   ty version to install (default 0.0.92), or "latest".
-#                    ty is pre-1.0 and changes quickly, so the defaults are
-#                    pinned to versions that were tested here. "latest" asks
-#                    GitHub which release is newest.
+#   --ty-version V   ty version to install (default 1.5.0), or "latest".
+#                    The defaults are pinned to versions that were tested
+#                    here. "latest" asks GitHub which release is newest.
 #   --prefix DIR     Install under DIR/bin (default /usr/local, which is on
 #                    every user's PATH: notebooks, JupyterLab terminals, SSH).
 #   --tljh-user DIR  The TLJH user environment that runs JupyterLab for
@@ -32,14 +31,17 @@ if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 #      PREFIX/bin, owned by root and executable by everyone. A program that is
 #      already at the requested version is left alone, so re-running is cheap.
 #      Then it runs each one as an unprivileged user to prove it works.
-#   2. Registers ty as the Python language server for every user's JupyterLab
+#   2. Sets up pylsp as the Python language server for every user's JupyterLab
 #      by merging an entry into
 #        TLJH_USER/etc/jupyter/jupyter_server_config.json
-#      (other settings in that file are kept). It needs jupyterlab-lsp in the
-#      TLJH user environment; environments/base_requirements.txt lists it, and
-#      tljh_server_setup.sh installs that first. Users get ty the next time
-#      their server starts (File > Hub Control Panel > Stop My Server, then
-#      start it again); no hub reload is needed.
+#      with style checks off, and removes the ty entry that earlier versions
+#      of this script put there (other settings in that file are kept). It
+#      needs jupyterlab-lsp and python-lsp-server in the TLJH user
+#      environment; environments/base_requirements.txt lists them, and
+#      tljh_server_setup.sh installs that first. Users get the change the next
+#      time their server starts (File > Hub Control Panel > Stop My Server,
+#      then start it again); no hub reload is needed. ty stays a command-line
+#      tool (`ty check`).
 #
 # Per-user state stays per user. uv's environments (.venv in a project), its
 # package cache (~/.cache/uv), the Pythons it downloads
@@ -50,9 +52,9 @@ if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 # installed this way (nobody but root could write it, and there is no installer
 # receipt); update by re-running this command.
 #
-# ty looks for third-party packages in the Python environment that the
-# JupyterLab server itself runs in (/opt/tljh/user), not in the environment of
-# the notebook's kernel. See docs/server_setup.md, "uv and ty".
+# pylsp completes third-party packages from the Python environment that the
+# JupyterLab server itself runs in (/opt/tljh/user), not from the environment
+# of the notebook's kernel. See docs/admin_guide.md, "Python language server".
 #
 # For a mirror of the GitHub release files (or for testing), set
 #   ASTRAL_GITHUB_URL=https://mirror.example/astral-sh
@@ -63,7 +65,7 @@ set -euo pipefail
 trap 'echo "error: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 
 UV_VERSION=0.13.5
-TY_VERSION=0.0.92
+TY_VERSION=1.5.0
 PREFIX=/usr/local
 TLJH_USER=/opt/tljh/user
 DO_LSP=1
@@ -189,43 +191,66 @@ if [[ $DRY_RUN -eq 0 ]]; then
     done
 fi
 
-# --- ty as the language server in JupyterLab ---------------------------------------
-# jupyter-lsp (the server half of jupyterlab-lsp) starts "ty server" when a
-# user opens a Python file or notebook, and speaks LSP with it over stdio.
-# jupyter-lsp doesn't know ty by itself, so it is declared here:
-#   argv                         full path, so it doesn't depend on the PATH
-#                                of the user's server
-#   requires_documents_on_disk   false: ty reads notebook cells from memory.
-#                                With true, JupyterLab writes copies of every
-#                                open notebook's code into a .virtual_documents
-#                                folder in the user's home.
+# --- pylsp as the language server in JupyterLab -------------------------------------
+# jupyter-lsp (the server half of jupyterlab-lsp) starts pylsp when a user opens
+# a Python file or notebook. It would find pylsp without any configuration, but
+# this entry replaces its built-in one to change four things:
+#   argv                         the pylsp program, not "python -m pylsp", which
+#                                would let a student's own file (random.py,
+#                                string.py, ...) in the folder the server starts
+#                                in replace the standard module of that name.
+#   requires_documents_on_disk   false: pylsp reads notebook cells from memory.
+#                                With the default (true), JupyterLab writes
+#                                copies of open notebooks' code into a
+#                                .virtual_documents folder in the user's home.
+#   workspace_configuration      pyflakes (undefined names, syntax errors,
+#                                unused imports) on; style checkers off, even if
+#                                one is installed later. These are defaults: a
+#                                user can change them in Settings > Settings
+#                                Editor > Language Servers.
+#   env                          PYFLAKES_BUILTINS: display() and get_ipython()
+#                                exist in every notebook without an import, so
+#                                don't mark them as undefined names.
+# config_schema is jupyter-lsp's own list of pylsp settings; JupyterLab ignores
+# workspace_configuration without it.
 # The entry goes into jupyter_server_config.json beside the other settings
-# written by tljh_server_setup.sh (step 8); anything else in the file is kept.
+# written by tljh_server_setup.sh (step 8); anything else in the file is kept,
+# except a "ty" entry, which earlier versions of this script added.
 if [[ $DO_LSP -eq 1 ]]; then
     server_cfg=$TLJH_USER/etc/jupyter/jupyter_server_config.json
     if [[ $DRY_RUN -eq 1 ]]; then
-        info "Would add ty ($PREFIX/bin/ty server) to $server_cfg"
+        info "Would set up pylsp ($TLJH_USER/bin/pylsp) in $server_cfg and remove any ty entry there"
     else
         [[ -x $TLJH_USER/bin/python ]] || die "$TLJH_USER/bin/python not found; is TLJH installed? (use --no-lsp to skip JupyterLab)"
-        "$TLJH_USER/bin/python" -c 'import jupyter_lsp, jupyterlab_lsp' 2>/dev/null \
-            || die "jupyterlab-lsp is not installed in $TLJH_USER. Install it first:
+        [[ -x $TLJH_USER/bin/pylsp ]] && "$TLJH_USER/bin/python" -c 'import jupyter_lsp, jupyterlab_lsp, pylsp, pyflakes' 2>/dev/null \
+            || die "jupyterlab-lsp or python-lsp-server[pyflakes] is not installed in $TLJH_USER. Install them first:
   sudo -EH $TLJH_USER/bin/python -m pip install -r <repo>/environments/base_requirements.txt"
         install -d -m 0755 "$(dirname "$server_cfg")"
-        "$TLJH_USER/bin/python" - "$server_cfg" "$PREFIX/bin/ty" <<'PY'
+        "$TLJH_USER/bin/python" - "$server_cfg" "$TLJH_USER/bin/pylsp" <<'PY'
 import json, os, sys
-path, ty = sys.argv[1], sys.argv[2]
+from jupyter_lsp.specs.config import load_config_schema
+path, pylsp = sys.argv[1], sys.argv[2]
 cfg = {}
 if os.path.exists(path):
     with open(path) as f:
         cfg = json.load(f)
 servers = cfg.setdefault("LanguageServerManager", {}).setdefault("language_servers", {})
-servers["ty"] = {
+if servers.pop("ty", None) is not None:
+    print("Removed the ty language server entry")
+style_checkers = ["pycodestyle", "pydocstyle", "flake8", "pylint", "mccabe", "ruff"]
+servers["pylsp"] = {
     "version": 2,
-    "display_name": "ty",
-    "argv": [ty, "server"],
+    "display_name": "pylsp",
+    "argv": [pylsp],
     "languages": ["python"],
-    "mime_types": ["text/x-python", "application/x-python-code"],
+    "mime_types": ["text/x-python", "text/python", "text/x-ipython"],
     "requires_documents_on_disk": False,
+    "env": {"PYFLAKES_BUILTINS": "display,get_ipython"},
+    "config_schema": load_config_schema("pylsp"),
+    "workspace_configuration": {
+        "pylsp.plugins.pyflakes.enabled": True,
+        **{f"pylsp.plugins.{name}.enabled": False for name in style_checkers},
+    },
 }
 tmp = path + ".new"
 with open(tmp, "w") as f:
@@ -235,7 +260,7 @@ os.replace(tmp, path)
 print("Updated", path)
 PY
         chmod 0644 "$server_cfg"
-        info "ty will be the Python language server the next time each user's server starts."
+        info "pylsp will be the Python language server the next time each user's server starts."
     fi
 fi
 

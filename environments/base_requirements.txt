@@ -43,13 +43,16 @@ nbdime>=4.0,<5                   # notebook diffs/merges (used by the Git panel)
 
 # Code intelligence in the editor (diagnostics, completion, hover, go to
 # definition): jupyterlab-lsp is the JupyterLab half, jupyter-lsp the server
-# half. They only provide the plumbing; the language server itself is ty,
-# installed and registered by tljh-install-uv-ty (setup step 11).
+# half. They only provide the plumbing; the Python language server itself is
+# pylsp (python-lsp-server), set up by tljh-install-uv-ty (setup step 11). The
+# pyflakes extra finds undefined names and syntax errors; the style checkers
+# are separate extras, left out on purpose.
 jupyterlab-lsp>=5.3,<6
 jupyter-lsp>=2.3,<3
+python-lsp-server[pyflakes]>=1.15,<2
 
 # PDF export via the HTML view ("WebPDF"), no LaTeX needed. Pulls in
 # Playwright; the setup script also installs the headless Chromium it drives
-# (step 7). If Playwright is upgraded later, re-run that step so the browser
+# (step 8). If Playwright is upgraded later, re-run that step so the browser
 # version matches.
 nbconvert[webpdf]

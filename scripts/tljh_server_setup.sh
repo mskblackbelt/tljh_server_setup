@@ -50,8 +50,8 @@ if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 #      JupyterLab extensions and settings to it.
 #   9. Installs notebook templates (each folder in templates/).
 #  10. Builds each course's conda environment and registers it as a kernel.
-#  11. Installs uv and ty for every user (tljh-install-uv-ty) and makes ty
-#      the Python language server in JupyterLab.
+#  11. Installs uv and ty for every user (tljh-install-uv-ty) and sets up
+#      pylsp as the Python language server in JupyterLab.
 #  12. Optionally installs Gaussian 16 for every hub user (tljh-install-gaussian).
 #  13. Optionally builds GROMACS with GPU support (tljh-install-gromacs).
 #      A failure in step 11, 12 or 13 does not stop the run: it is logged and
@@ -236,7 +236,7 @@ About to install TLJH with:
   course kernels : $(printf '%s; ' "${COURSE_KERNELS[@]}" | sed 's/|/ -> /g; s/; $//')
   base extras    : $BASE_REQS
   templates      : ${TEMPLATE_FOLDERS[*]:-(none found in $TEMPLATES_SRC)}
-  uv and ty      : uv $UV_VERSION, ty $TY_VERSION (ty becomes the JupyterLab language server)
+  uv and ty      : uv $UV_VERSION, ty $TY_VERSION (and pylsp as the JupyterLab language server)
   storage        : $SRV_DATASET -> /srv, $SCRATCH_DATASET -> /scratch (quota $SCRATCH_QUOTA, cleanup after $SCRATCH_MAX_AGE)
   Gaussian 16    : ${G16_SRC:-(skipped)}
   GROMACS        : $([[ $BUILD_GROMACS -eq 1 ]] && echo "$GMX_VERSION (CUDA)" || echo "(skipped)")
@@ -738,8 +738,8 @@ sudo -EH "$TLJH_USER/bin/python" -m pip install -r "$BASE_REQS"
 # only reads its own keys there (auth, users, limits, ...). And
 # jupyter_server_config.d/*.json is only read for enabling extensions.
 # Users get changes the next time their server starts.
-# Step 11 (tljh-install-uv-ty) adds the ty language server to this same file;
-# jupyterlab-lsp, its JupyterLab half, comes from base_requirements.txt above.
+# Step 11 (tljh-install-uv-ty) adds the pylsp language server's settings to
+# this same file; pylsp and jupyterlab-lsp come from base_requirements.txt above.
 server_cfg="$TLJH_USER/etc/jupyter/jupyter_server_config.json"
 sudo install -d -m 0755 "$(dirname "$server_cfg")"
 sudo "$TLJH_USER/bin/python" - "$server_cfg" <<'PY'
@@ -866,10 +866,10 @@ optional_step() {
 # --- 11. uv and ty ---------------------------------------------------------------------
 # tljh-install-uv-ty puts uv, uvx and ty in /usr/local/bin for every user
 # (downloaded from GitHub and checked against the SHA-256 file published with
-# each release), and adds ty to the JupyterLab server settings as the Python
-# language server (jupyterlab-lsp was installed in step 8). uv's environments,
+# each release), and sets up pylsp in the JupyterLab server settings as the Python
+# language server (pylsp itself was installed in step 8). uv's environments,
 # cache and downloaded Pythons stay in each user's own home folder. See its
-# --help. Users get ty the next time their server starts; no hub reload needed.
+# --help. Users get pylsp the next time their server starts; no hub reload needed.
 
 step "11/14 uv and ty"
 optional_step "uv and ty" \
@@ -973,11 +973,11 @@ Next steps:
      outside: admin names are approved automatically, so whoever signs up
      first under one becomes that admin. Change a password later at
      $HUB_URL/hub/change-password (or re-run this script).
-  2. Work through the Testing checklist in docs/server_setup.md (kernels,
+  2. Work through the testing checklist in docs/testing.md (kernels,
      scratch, limits and groups, GPU, exports, drop boxes, Gaussian, GROMACS).
   3. Set up HTTPS and the DMZ proxy (see docs/dmz_proxy.md).
   4. Block new connections from this server into the campus network
-     (tljh-egress; now: $(sudo cat /var/lib/tljh-egress/mode 2>/dev/null || echo off)). See docs/server_setup.md,
+     (tljh-egress; now: $(sudo cat /var/lib/tljh-egress/mode 2>/dev/null || echo off)). See docs/admin_guide.md,
      "Blocking connections into campus". Then approve students at
      /hub/authorize as they sign up.
   5. Home folder quotas are automatic: every user without their own quota
@@ -991,7 +991,7 @@ Next steps:
      Group changes take effect when their server next starts
      (File > Hub Control Panel > Stop My Server, then start it again).
   7. Bigger servers and the GPU: on the Admin page ($HUB_URL/hub/admin),
-     "Groups", add hub usernames (e.g. dwheeler, not jupyter-dwheeler) to
+     "Groups", add hub usernames (e.g. jdoe, not jupyter-jdoe) to
        instructors  8 CPUs / 16 GB      research  16 CPUs / 32 GB
        gpu          can use the GPU (nobody else's server can see it)
      Everyone else gets 4 CPUs / 8 GB and no GPU. A user in several groups
@@ -1021,11 +1021,10 @@ EOT
     if [[ $UVTY_INSTALLED -eq 1 ]]; then
         cat <<EOT
 
-uv, uvx and ty are on every user's PATH. ty is the Python language server in
+uv, uvx and ty are on every user's PATH. pylsp is the Python language server in
 JupyterLab (diagnostics, completion, hover); a user gets it when their server
-next starts. It checks imports against the JupyterLab environment, not the
-notebook's kernel, so it can flag packages that only the course kernels have
-(docs/server_setup.md, "uv and ty", says how to handle that).
+next starts. It completes packages from the JupyterLab environment, not the
+notebook's kernel (docs/admin_guide.md, "Python language server").
 EOT
     fi
     if [[ $G16_INSTALLED -eq 1 ]]; then

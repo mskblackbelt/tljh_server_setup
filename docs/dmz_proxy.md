@@ -13,13 +13,27 @@ Public HTTPS reaches each hub like this: the campus gateway (which ends public T
 
 Syntax checked with `nginx -t` on nginx 1.24. Nothing version-specific is used.
 
-## 1. Ask the network team
+The campus network team (ICIT) set the layout: their gateway takes public traffic, we manage the proxy VM, and every hop is encrypted (self-signed certificates are fine behind the gateway). Traffic from the proxy to a hub is blocked until they open it.
+
+**Known limitation:** the hubs' public names don't resolve while connected to the campus VPN (GlobalProtect). Few hub users have VPN access, so this is accepted.
+
+## First-time proxy setup
+
+Only for a new proxy VM:
+
+```bash
+sudo dnf install nginx
+sudo systemctl enable --now nginx                    # check with: curl localhost
+sudo setsebool -P httpd_can_network_connect on       # SELinux: let nginx connect out to the hubs
+```
+
+## 1. What the network team has to set up
 
 1. Each hub's public hostname resolves to the **gateway**, not to the proxy VM.
 2. The gateway forwards each hostname to the proxy on 443 and **keeps the original `Host` header** (ideally SNI too). Routing by name depends on it.
 3. The internal ACL allows proxy → each hub on TCP 443.
 
-Fallback if the gateway can't keep `Host`: have it send the extra hub to a different proxy port, for example 8443. Use `listen 8443 ssl;` in that hub's block, then `sudo firewall-cmd --permanent --add-port=8443/tcp && sudo firewall-cmd --reload`. Check `semanage port -l | grep http_port_t`; if 8443 isn't listed, add it with `sudo semanage port -a -t http_port_t -p tcp 8443`.
+If the gateway can't keep `Host` for a hub, have it send that hub to another proxy port instead (`listen 8443 ssl;` in its block), and open that port in `firewalld` and SELinux (`http_port_t`).
 
 ## 2. HTTPS on each hub (TLJH)
 
@@ -65,12 +79,14 @@ Rollback: `sudo rm -rf /etc/nginx && sudo cp -a /etc/nginx.bak-<date> /etc/nginx
 
 ## 5. Test
 
-From the proxy (skips the gateway):
+From the proxy (skips the gateway). Both should print 200:
 
 ```bash
-curl -kI --resolve hub1.example.edu:443:127.0.0.1 https://hub1.example.edu/hub/login
-curl -kI https://<HUB1_IP>/hub/login                       # hub reachable (ACL open)
+curl -sk -o /dev/null -w '%{http_code}\n' --resolve hub1.example.edu:443:127.0.0.1 https://hub1.example.edu/hub/login
+curl -sk -o /dev/null -w '%{http_code}\n' https://<HUB1_IP>/hub/login      # hub reachable (ACL open)
 ```
+
+(With `curl -I`, the hub answers 405, because the login page doesn't accept HEAD requests.)
 
 From off campus: log in, start a kernel and run a cell (confirms WebSockets), then leave a terminal idle for more than 2 minutes. Logs: `/var/log/nginx/error.log`. SELinux denials: `sudo ausearch -m avc -ts recent`.
 
@@ -78,7 +94,9 @@ From off campus: log in, start a kernel and run a cell (confirms WebSockets), th
 
 `nginx.conf` limits **POSTs** to `/hub/login` and `/hub/signup`, per client address: 30 a minute sustained, with the first 60 let through at once (`burst=60 nodelay`). Anything over that gets HTTP **429** and an `[error] ... limiting requests ... zone "hub_login"` line in `error.log`. Page loads, kernels, WebSockets and the API are not counted. The limit is generous on purpose: a class of about 50 can log in at the same moment from one campus NAT address. It slows password guessing across many usernames; NativeAuthenticator's per-username lockout still works behind it.
 
-**Check what address nginx sees.** The campus gateway ends TLS and opens its own connection to the proxy, so nginx may see the gateway's address for every visitor. Then everyone shares one bucket: a guessing script off campus could use up the class's logins. After some real traffic, on the proxy:
+**Client addresses.** The campus gateway ends TLS and opens its own connection to the proxy. As of December 2026, nginx sees the gateway's address for every outside visitor, and the gateway sends no X-Forwarded-For header. So everyone shares one bucket, and a guessing script off campus could use up a class's logins. We have asked the network team to add X-Forwarded-For. If shared logins cause trouble before then, loosen the limit or comment out the `limit_req` line.
+
+To see what arrives, on the proxy:
 
 ```bash
 # Who nginx thinks the clients are ($remote_addr, first field)
@@ -87,9 +105,7 @@ sudo awk '{print $1}' /var/log/nginx/access_log | sort | uniq -c | sort -rn | he
 sudo grep -o 'xff:"[^"]*"' /var/log/nginx/access_log | sort | uniq -c | sort -rn | head
 ```
 
-- **Many different addresses in the first list:** nginx already sees real clients. Nothing to do.
-- **One or two addresses (the gateway), and real client addresses in `xff:`:** uncomment the `set_real_ip_from` / `real_ip_header` / `real_ip_recursive` lines in your local `nginx.conf` and put the gateway's address or subnet in `set_real_ip_from` (ask the network team for the full range if the gateway has several). nginx then uses the last address in X-Forwarded-For that isn't the gateway, for the rate limit, the access log and the `X-Real-IP` header sent to the hub. Never trust a wider range than the gateway's: anyone who can reach the proxy from a trusted address could then pick their own address.
-- **One address and `xff:"-"`:** the gateway doesn't send X-Forwarded-For. Ask the network team to add it (or `X-Real-IP`, then use `real_ip_header X-Real-IP;`). Until then, think about loosening the limit or commenting out the `limit_req` line, because every client shares one bucket.
+Once real client addresses show up in `xff:`, uncomment the `set_real_ip_from` / `real_ip_header` / `real_ip_recursive` lines in your local `nginx.conf` and put the gateway's address or subnet in `set_real_ip_from` (ask the network team for the full range if the gateway has several). nginx then uses the last address in X-Forwarded-For that isn't the gateway, for the rate limit, the access log and the `X-Real-IP` header sent to the hub. Never trust a wider range than the gateway's: anyone who can reach the proxy from a trusted address could then pick their own address.
 
 After a change: `sudo nginx -t && sudo systemctl reload nginx`, then run the first command again. RHEL's nginx package includes the realip module; confirm with `nginx -V 2>&1 | grep -o http_realip_module`.
 
@@ -104,68 +120,7 @@ To change the numbers, edit `rate=` on `limit_req_zone` and `burst=` on `limit_r
 
 ## Adding a hub
 
-Uncomment the second `upstream` line and `server` block in your local `nginx.conf` and fill them in, add the hostname to the proxy certificate's SANs (step 3), ask the network team for steps 1.1–1.3 for the new name, set up HTTPS on the hub (step 2), then apply and test (steps 4–5). The login rate limit covers every hub automatically..
-
-## Changes vs. the old single-server config
-
-The old setup (until 2026) had one `server` block with a hard-coded `Host` and an `/etc/nginx/proxy.conf`, which is no longer used.
-
-- `server_name` routing plus a `default_server` that drops unknown hosts.
-- `Host $host` instead of a hard-coded name.
-- `Connection` uses the `$connection_upgrade` map from the JupyterHub docs.
-- `proxy_read_timeout` goes from 90 s to 1 h, so idle kernel and terminal sockets aren't cut.
-- `client_max_body_size` goes from 20m to 100m.
-- **Fixed a latent bug.** The old `location` set its own `proxy_set_header` lines, so nginx ignored all of `proxy.conf`'s headers, including X-Real-IP and X-Forwarded-For. nginx inherits `proxy_set_header` only when the current level defines none.
-- Dropped the buffer tuning (`proxy_buffers`, `proxy_busy_buffers_size`, `proxy_temp_file_write_size`, `proxy_buffer_size`, `client_body_buffer_size`) and set `proxy_buffering off` instead, so responses stream straight through. nginx's defaults cover the rest: response headers still fit `proxy_buffer_size`'s default, and uploads bigger than `client_body_buffer_size` go to a temporary file.
-- Added a rate limit on login and signup POSTs (step 6), and an `xff:` field in the access log.
-- Dropped the copies of `origin`, `Sec-WebSocket-*` and `X-Forwarded-User` (Authorization). nginx passes client headers through by default, so copying `Authorization` was redundant.
-
-## First-time proxy setup (done once)
-
-- Install and start nginx: `sudo dnf install nginx`, then `sudo systemctl enable --now nginx` (check with `curl localhost`).
-- SELinux: nginx must be allowed to connect out to the hubs. The setting that matters is `sudo setsebool -P httpd_can_network_connect on`. After copying certificates in, run `sudo restorecon -v <files>` so nginx can read them.
-- Our proxy's local SELinux settings were originally applied with the `semanage import` below (an export of its customizations). The `-D` lines first delete all existing local customizations, so don't re-run it on a VM that has others.
-
-```bash
-semanage import <<EOF
-boolean -D
-login -D
-interface -D
-user -D
-port -D
-node -D
-fcontext -D
-module -D
-ibendport -D
-ibpkey -D
-permissive -D
-boolean -m -1 httpd_can_network_connect
-boolean -m -1 httpd_can_network_relay
-boolean -m -1 httpd_graceful_shutdown
-boolean -m -1 httpd_read_user_content
-boolean -m -1 nis_enabled
-boolean -m -1 virt_sandbox_use_all_caps
-boolean -m -1 virt_use_nfs
-EOF
-```
-
-Guide used at the time: <https://www.redhat.com/sysadmin/setting-reverse-proxies-nginx>.
-
-## Background: ICIT's request
-
-The DMZ layout comes from ICIT's original request:
-
-> Our gateway server in the DMZ will be handling the initial traffic requests and will be the initial HTTPS component of the routing. The gateway is built to communicate with other servers on the DMZ, so we'll be setting up a virtual server in the DMZ for you. That server will be managed by you and you'll need to install and configure a load balancer/rev. proxy (e.g. nginx/traefik/apache) to accept traffic from the gateway and proxy on to your lab system.
->
-> The communication on the DMZ should be encrypted, so you'll need to generate a self-signed cert to install on whatever reverse proxy you intend to use. The communication between your DMZ virtual server and the lab machine should also be encrypted, so you'll need a self-signed cert or a Let's Encrypt cert on the lab machine and configure Traefik to use it.
->
-> For the public address, we need a hostname to apply to this service (somehostname.hunter.cuny.edu) - do you have something in mind?
->
-> Also, the communication between the DMZ virtual server and your lab machine is normally blocked and will need to be enabled. What we'll need to know is what port you need to connect to on the lab machine. If you configure Traefik with the SSL cert by following the TLJH guide, then that would be 443. But if you change it to something else, we'll need to know that. Just confirm when you have decided and the traffic can be enabled between the two systems.
->
-> We'll let you know as soon as the virtual server is ready for you, along with the credentials to access it.
->
-> Thank you,
+Uncomment the second `upstream` line and `server` block in your local `nginx.conf` and fill them in, add the hostname to the proxy certificate's SANs (step 3), ask the network team for the three points in step 1 for the new name, set up HTTPS on the hub (step 2), then apply and test (steps 4–5). The login rate limit covers every hub automatically.
 
 ## Sources
 

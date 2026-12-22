@@ -13,7 +13,7 @@
 # cores. Limits are ceilings, not reservations.
 #
 # Managing members: Admin page (/hub/admin), "Groups". Use hub usernames
-# (e.g. dwheeler), not Linux ones (jupyter-dwheeler). These hub groups are
+# (e.g. jdoe), not Linux ones (jupyter-jdoe). These hub groups are
 # separate from the Linux group jupyterhub-instructors used for drop boxes.
 # This file only creates the groups; it never adds or removes members.
 

@@ -34,7 +34,7 @@ if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 #      more GPUs, stops if the IOMMU is in translated mode: NVIDIA doesn't
 #      support peer-to-peer copies through it on bare metal, and on this
 #      server they arrive corrupted (multi-GPU runs give wrong energies with
-#      no error). Fix: boot with iommu=pt (docs/server_setup.md, section 1).
+#      no error). Fix: boot with iommu=pt (docs/gpu_setup.md).
 #   2. Installs build tools (compilers, cmake, hwloc).
 #   3. Downloads GROMACS and its regression tests, checking their MD5 sums.
 #   4. Builds GROMACS, runs its tests, and installs it in
@@ -191,7 +191,7 @@ fi
 info "Checking the NVIDIA driver"
 if ! { command -v nvidia-smi >/dev/null && nvidia-smi >/dev/null; }; then die "the NVIDIA driver isn't working (nvidia-smi failed). Install it first, e.g.
     sudo apt install linux-modules-nvidia-620-open-generic nvidia-driver-620-open
-and reboot, then re-run. Don't install nvidia-dkms-* (see docs/server_setup.md, section 1)."; fi
+and reboot, then re-run. Don't install nvidia-dkms-* (see docs/gpu_setup.md)."; fi
 nvidia-smi --query-gpu=name,driver_version,compute_cap --format=csv,noheader
 # The newest CUDA the driver supports, from nvidia-smi's header. Older
 # drivers (seen: R595) print "CUDA Version: 13.2"; newer ones (seen: R615)
@@ -219,7 +219,7 @@ warning: the driver supports CUDA $drv_cuda, older than toolkit $CUDA_VERSION.
   CUDA_ERROR_UNSUPPORTED_PTX_VERSION. Install a driver from the
   toolkit's branch or newer (CUDA 13.5 -> R620, 13.4 -> R615, 13.3 -> R610), e.g.
     sudo apt install linux-modules-nvidia-620-open-generic nvidia-driver-620-open
-  then reboot (don't install nvidia-dkms-*; see docs/server_setup.md, section 1)
+  then reboot (don't install nvidia-dkms-*; see docs/gpu_setup.md)
   and check that nvidia-smi shows "CUDA (UMD) Version: $CUDA_VERSION" or later.
 WARN
     fi
@@ -250,7 +250,7 @@ if [[ ${#gpu_ids[@]} -ge 2 ]]; then
     1. add iommu=pt to GRUB_CMDLINE_LINUX_DEFAULT in /etc/default/grub
     2. sudo update-grub && sudo reboot
     3. check: cat /proc/cmdline shows iommu=pt, and CUDA's simpleP2P passes
-  (docs/server_setup.md, section 1). Or re-run with --allow-iommu to build
+  (docs/gpu_setup.md). Or re-run with --allow-iommu to build
   with GROMACS's direct GPU communication turned off for everyone."
         fi
         echo "warning: IOMMU translates GPU DMA (${translated[*]}); turning off GROMACS direct GPU communication (GMX_DISABLE_DIRECT_GPU_COMM=1) for the tests and for all users"

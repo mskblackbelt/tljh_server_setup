@@ -14,10 +14,10 @@ if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 #   instructors  only for themselves (<instructor> must be their own
 #                account), and only folders they already own or new ones
 #
-#   <folder>      Folder name, e.g. dwheeler_357_sp26, or its full path
-#                 /srv/shared/submissions/dwheeler_357_sp26. It must sit
+#   <folder>      Folder name, e.g. jdoe_357_sp26, or its full path
+#                 /srv/shared/submissions/jdoe_357_sp26. It must sit
 #                 directly inside /srv/shared/submissions.
-#   <instructor>  The instructor's hub account, e.g. jupyter-dwheeler. The
+#   <instructor>  The instructor's hub account, e.g. jupyter-jdoe. The
 #                 account exists only after they have logged in once.
 #   --fix-files   Also lock down files already in the folder (see below).
 #   --dry-run     Print the commands without running them.
@@ -111,7 +111,7 @@ fi
 # --- Validate the instructor --------------------------------------------------------------
 
 [[ "$INSTRUCTOR" =~ ^jupyter-[a-z0-9][a-z0-9._-]*$ && ${#INSTRUCTOR} -le 32 ]] \
-    || die "invalid instructor '$INSTRUCTOR' (expected a hub account such as jupyter-dwheeler)"
+    || die "invalid instructor '$INSTRUCTOR' (expected a hub account such as jupyter-jdoe)"
 getent passwd "$INSTRUCTOR" >/dev/null \
     || die "user '$INSTRUCTOR' does not exist. Hub accounts are created at first login; have them log in once."
 if ! id -nG "$INSTRUCTOR" | tr ' ' '\n' | grep -qx "$INSTRUCTORS_GROUP"; then
