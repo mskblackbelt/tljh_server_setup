@@ -416,6 +416,34 @@ To undo everything: `sudo tljh-egress off` (also after a reboot). `sudo tljh-egr
 
 **Limits.** Anyone with root, including hub admins (they have sudo), can turn it off. Users can still reach the internet, including SSH to outside machines. Connections already open when blocking starts stay open until they end. If the rules can't load at boot, the hub still starts without them; check `systemctl status tljh-egress`.
 
+## SSH logins to the server
+
+By default, any hub user can log in over SSH: hub accounts have no password, but Ubuntu's sshd still accepts a key that the user puts in their own `~/.ssh/authorized_keys`. `config/sshd_tljh_login.conf` limits logins to two Linux groups:
+
+- `jupyterhub-admins`: hub admins (`jupyter-<name>`). TLJH updates it each time a person's server starts, so a new or removed admin counts from then on.
+- `ssh-login`: any other accounts, added by hand.
+
+The setup script doesn't install this. Do it from an SSH session that you **keep open** until the end. Members first:
+
+```bash
+sudo groupadd -f ssh-login
+sudo usermod -aG ssh-login <account>          # repeat for each account, your own first
+getent group jupyterhub-admins ssh-login      # your own login must be listed here
+```
+
+Then set a 10-minute automatic undo, install the rule and load it:
+
+```bash
+sudo systemd-run --unit=ssh-login-undo --on-active=10min sh -c \
+  'rm -f /etc/ssh/sshd_config.d/10-tljh-login.conf; systemctl try-reload-or-restart ssh'
+sudo install -m 0644 config/sshd_tljh_login.conf /etc/ssh/sshd_config.d/10-tljh-login.conf
+sudo sshd -t && sudo systemctl try-reload-or-restart ssh
+```
+
+Open a **second** SSH session. If it works, keep the rule with `sudo systemctl stop ssh-login-undo.timer`. If not, wait for the undo.
+
+Later, allow someone with `sudo usermod -aG ssh-login <account>` and remove them with `sudo gpasswd -d <account> ssh-login`. Both count from the next login. To undo everything, delete `/etc/ssh/sshd_config.d/10-tljh-login.conf` and run `sudo systemctl try-reload-or-restart ssh`. Root can't log in over SSH either, unless root is added to `ssh-login`.
+
 ## Software
 
 - **Course kernels:** `pchem2` ("Python (PChem Lab)", Python 3.14, psi4, nglview, ir_visuals_widget) and `compchem` ("Python (CompChem)", Python 3.13, matmalib, py3Dmol, Open MPI + mpi4py for gmxapi; gmxapi added by the GROMACS installer, built with the env's `mpicxx`). The default Python kernel stays the TLJH environment.
@@ -517,6 +545,7 @@ None of this has been run on the new server yet. Work through these after the fi
 - [ ] With `tljh-egress` blocking: *(student)* `ssh <campus-host>` and `curl -m 5 https://<campus-host>` both fail at once with "No route to host", `curl -I https://pypi.org` works, and a new admin SSH login and the hub through the proxy still work.
 - [ ] After `sudo tljh-egress allow-ssh jupyter-<student>`, `ssh <campus-host>` connects for that student but `curl` to it still fails. Remove them again afterwards.
 - [ ] With a destination-limited exception (`allow-ssh jupyter-<student> <cluster-ip>`), that student can SSH to the cluster but not to another campus machine.
+- [ ] With the SSH login rule in place: a test student with a key in `~/.ssh/authorized_keys` gets "Permission denied", and a hub admin and a member of `ssh-login` can log in.
 - [ ] After a reboot, `sudo tljh-egress status` shows "Now: enforce".
 
 ## DMZ reverse proxy and HTTPS

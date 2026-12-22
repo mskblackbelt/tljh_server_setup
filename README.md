@@ -25,7 +25,7 @@ bash scripts/tljh_server_setup.sh
 | Folder | Contents |
 | --- | --- |
 | `scripts/` | `tljh_server_setup.sh` and the admin commands it installs (`tljh-install-kernel`, `tljh-make-dropbox`, `tljh-install-gaussian`, `tljh-install-gromacs`, `tljh-install-uv-ty`, `tljh-egress`) |
-| `config/` | Jupyter export settings (`jupyter_config.py`), hub settings (`jupyterhub_config.d/`), GROMACS build settings, settings template and boot service for `tljh-egress` (blocks connections into campus), DMZ nginx proxy template (`nginx/`; the real config goes in the gitignored `nginx/local/`) |
+| `config/` | Jupyter export settings (`jupyter_config.py`), hub settings (`jupyterhub_config.d/`), GROMACS build settings, settings template and boot service for `tljh-egress` (blocks connections into campus), SSH login rule (`sshd_tljh_login.conf`), DMZ nginx proxy template (`nginx/`; the real config goes in the gitignored `nginx/local/`) |
 | `environments/` | Packages for the JupyterLab environment (`base_requirements.txt`) and the course kernels (`*_env.yaml`) |
 | `templates/` | Notebook and LaTeX report templates, one folder per course |
 | `docs/` | Documentation (above) |
