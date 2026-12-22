@@ -217,7 +217,7 @@ warning: the driver supports CUDA $drv_cuda, older than toolkit $CUDA_VERSION.
   GPUs), but other software that compiles GPU code at run time (PTX JIT,
   e.g. Numba, CuPy or NVRTC built with CUDA $CUDA_VERSION) fails with
   CUDA_ERROR_UNSUPPORTED_PTX_VERSION. Install a driver from the
-  toolkit's branch or newer (CUDA 13.4 -> R615, 13.3 -> R610, 13.2 -> R595), e.g.
+  toolkit's branch or newer (CUDA 13.5 -> R620, 13.4 -> R615, 13.3 -> R610), e.g.
     sudo apt install linux-modules-nvidia-620-open-generic nvidia-driver-620-open
   then reboot (don't install nvidia-dkms-*; see docs/server_setup.md, section 1)
   and check that nvidia-smi shows "CUDA (UMD) Version: $CUDA_VERSION" or later.

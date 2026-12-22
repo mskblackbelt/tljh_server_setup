@@ -22,7 +22,7 @@ Where things live:
 - The OS, packages, `/opt` (TLJH and conda environments) live on the SSD. Keep it under about 80% full.
 - Root on ZFS was considered and not chosen. The Server installer has no ZFS option in its menus. ZFS root is only possible through an autoinstall file (`layout: zfs`), the Desktop installer (marked experimental) or a manual install. On a single SSD, ZFS can detect corruption but has no second copy to repair it from, so it gains little over btrfs here.
 - Don't touch the two HDDs during the install. They become the ZFS mirror in step 3.
-- Install the NVIDIA driver (currently the 620 branch; CUDA 13.4 needs R615 or later) and pin it with the kernel (see [Installing the driver, and what to pin](#installing-the-driver-and-what-to-pin)), then boot with **IOMMU passthrough** (below). Needed for anything that uses both GPUs together, GROMACS included.
+- Install the NVIDIA driver (the 620 branch, which CUDA 13.5 needs) and pin it with the kernel (see [Installing the driver, and what to pin](#installing-the-driver-and-what-to-pin)), then boot with **IOMMU passthrough** (below). Needed for anything that uses both GPUs together, GROMACS included.
 
 #### IOMMU passthrough for the two GPUs
 
@@ -40,7 +40,7 @@ Check peer-to-peer with NVIDIA's sample (needs the CUDA toolkit; `tljh-install-g
 ```bash
 git clone --depth 1 https://github.com/NVIDIA/cuda-samples.git ~/cuda-samples
 cd ~/cuda-samples/cpp/0_Introduction/simpleP2P && mkdir -p build && cd build
-cmake .. -DCMAKE_CUDA_ARCHITECTURES=89 -DCMAKE_CUDA_COMPILER=/usr/local/cuda-13.4/bin/nvcc && make
+cmake .. -DCMAKE_CUDA_ARCHITECTURES=89 -DCMAKE_CUDA_COMPILER=/usr/local/cuda-13.5/bin/nvcc && make
 ./simpleP2P                          # "Test passed!"
 sudo dmesg | grep -c IO_PAGE_FAULT   # 0
 ```
@@ -49,7 +49,23 @@ Passthrough only stops the IOMMU from checking ordinary device DMA, which matter
 
 #### Driver and toolkit versions
 
-`nvidia-smi`'s "CUDA Version" ("CUDA UMD Version" on newer drivers such as R615) is the newest CUDA the *driver* supports, not the installed toolkit. A driver older than the toolkit still runs code compiled ahead of time (GROMACS here), but anything that compiles GPU code at run time (PTX JIT: Numba, CuPy, NVRTC) fails with `CUDA_ERROR_UNSUPPORTED_PTX_VERSION` (error 222). Found Oct 2026: with the R595 driver (CUDA 13.2) and toolkit 13.4, cuda-samples' `dsl`, `simple` and `uvmlite` failed and `ptxjit` was waived; with R615 all 134 sample runs pass. Branches per toolkit are in NVIDIA's [CUDA release notes](https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html) (13.4 → R615, 13.3 → R610, 13.2 → R595); a newer branch also works, and the server's 620.73.04 driver reports CUDA 13.5. `tljh-install-gromacs` warns when the driver is older than the toolkit. After any driver change, reboot and re-check `simpleP2P` and `ctest` in the GROMACS build folder (or reinstall GROMACS).
+`nvidia-smi`'s "CUDA Version" ("CUDA UMD Version" on newer drivers such as R615) is the newest CUDA the *driver* supports, not the installed toolkit. A driver older than the toolkit still runs code compiled ahead of time (GROMACS here), but anything that compiles GPU code at run time (PTX JIT: Numba, CuPy, NVRTC) fails with `CUDA_ERROR_UNSUPPORTED_PTX_VERSION` (error 222). Found Oct 2026: with the R595 driver (CUDA 13.2) and toolkit 13.4, cuda-samples' `dsl`, `simple` and `uvmlite` failed and `ptxjit` was waived; with R615 all 134 sample runs pass. Branches per toolkit are in NVIDIA's [CUDA release notes](https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html) (13.5 → R620, 13.4 → R615, 13.3 → R610, 13.2 → R595); a newer branch also works, and the server's 620.73.04 driver reports CUDA 13.5. `tljh-install-gromacs` warns when the driver is older than the toolkit. After any driver change, reboot and re-check `simpleP2P` and `ctest` in the GROMACS build folder (or reinstall GROMACS).
+
+#### Changing the CUDA toolkit version
+
+GROMACS is compiled against the toolkit named in `config/gromacs_build.conf`, so rebuild it after changing `CUDA_VERSION`. Set the new version there (and check the driver branch above), then on the server, in the repo folder:
+
+```bash
+sudo install -m 0755 -o root -g root scripts/install_gromacs.sh /usr/local/sbin/tljh-install-gromacs
+sudo install -m 0644 -o root -g root config/gromacs_build.conf config/gromacs_cache.cmake /usr/local/etc/tljh/
+tljh-install-gromacs --dry-run                              # "CUDA toolkit" shows the new version
+sudo cp -a /opt/gromacs/2026.4 /opt/gromacs/2026.4-previous # rollback copy
+sudo -E tljh-install-gromacs                                # in tmux; 20-60 minutes
+```
+
+The installer always builds from scratch, so an existing install of the same GROMACS version doesn't stop it. It uses the toolkit in `CUDA_HOME` by full path, whatever other versions are installed or `/usr/local/cuda` points to, and installs that toolkit if it's missing (then repeat the hold in step 3 below). The old GROMACS is replaced only after the tests pass, but that deletes and rewrites its folder, so make sure nobody is running `gmx` (`pgrep -a gmx`). gmxapi is rebuilt as part of the same run.
+
+Remove an old toolkit only after the new build passes.
 
 #### Installing the driver, and what to pin
 
@@ -252,7 +268,7 @@ Hardware it's tuned for: AMD Threadripper PRO 7975WX (32 cores, 64 threads), 128
 - [ ] **Base system done** (sections 1–3 above): Ubuntu installed, the `tank` pool exists, and `/home` is on it.
 - [ ] **Clock correct** (`timedatectl status`). NTP is waiting on IT (section 2), so set it by hand if needed. Downloads and certificate checks fail when the clock is far off.
 - [ ] **Gaussian 16 (optional):** the Gaussian binary archive (currently the B.01 AVX2 build, `AVX2.zip`) is copied to the server. Note its path; the script asks for it.
-- [ ] **GROMACS (optional):** the NVIDIA driver is installed, from a branch at least as new as the CUDA toolkit in `config/gromacs_build.conf` needs (CUDA 13.4 needs R615 or later; use 620: `sudo apt install linux-modules-nvidia-620-open-generic nvidia-driver-620-open`, then reboot), and `nvidia-smi` shows "CUDA UMD Version: 13.4" or later. Don't use `sudo ubuntu-drivers install` here; it may pick an older branch. Don't install `nvidia-dkms-*` either; see the warning and pins in [section 1](#installing-the-driver-and-what-to-pin). Use Ubuntu's `nvidia-driver-*-open` packages (signed modules that follow kernel updates), not NVIDIA's `nvidia-open`/`cuda-drivers` from the CUDA repository; the two conflict. The server must also boot with `iommu=pt` (section 1). The script installs the CUDA toolkit itself.
+- [ ] **GROMACS (optional):** the NVIDIA driver is installed, from a branch at least as new as the CUDA toolkit in `config/gromacs_build.conf` needs (CUDA 13.5 needs R620 or later: `sudo apt install linux-modules-nvidia-620-open-generic nvidia-driver-620-open`, then reboot), and `nvidia-smi` shows "CUDA UMD Version: 13.5" or later. Don't use `sudo ubuntu-drivers install` here; it may pick an older branch. Don't install `nvidia-dkms-*` either; see the warning and pins in [section 1](#installing-the-driver-and-what-to-pin). Use Ubuntu's `nvidia-driver-*-open` packages (signed modules that follow kernel updates), not NVIDIA's `nvidia-open`/`cuda-drivers` from the CUDA repository; the two conflict. The server must also boot with `iommu=pt` (section 1). The script installs the CUDA toolkit itself.
 - [ ] **Disk space on the SSD:** `df -h /` shows plenty free. TeX Live, the CUDA toolkit, the conda environments and the GROMACS build all go there; 60 GB or more free is a rough estimate, not a measured figure.
 - [ ] **Outbound network:** `curl -I https://<host>` works for tljh.jupyter.org, github.com, pypi.org, conda.anaconda.org and cdn.playwright.dev, and for GROMACS also ftp.gromacs.org, www.fftw.org and developer.download.nvidia.com.
 - [ ] **Hub not reachable from outside yet.** Admin names are approved automatically for whoever signs up first, and the hub serves plain HTTP until the DMZ proxy and HTTPS are set up.
@@ -438,7 +454,7 @@ None of this has been run on the new server yet. Work through these after the fi
 
 ### GROMACS
 
-- [ ] `tljh-install-gromacs` completes, including `make check`. Confirmed Oct 2026: 2026.4 builds with CUDA 13.4 from NVIDIA's ubuntu2604 repository and passes all tests (with `iommu=pt`). Still to confirm: `import gmxapi` in the compchem kernel (a "GLIBCXX" error means the env needs `libstdcxx>=15`).
+- [ ] `tljh-install-gromacs` completes, including `make check`. Confirmed Oct 2026: 2026.4 builds with CUDA 13.4 from NVIDIA's ubuntu2604 repository and passes all tests (with `iommu=pt`). **CUDA 13.5 (the current setting) is not tested yet** with this build; update this line when `make check` passes. Still to confirm: `import gmxapi` in the compchem kernel (a "GLIBCXX" error means the env needs `libstdcxx>=15`).
 - [ ] `tljh-install-gromacs` prints "IOMMU check: 2 GPUs, peer-to-peer not blocked", and `make check` passes the multi-rank tests (`MdrunTestsTwoRanks`, `MdrunMpi2RankPmeTests`, `regressiontests/complex`); `sudo dmesg | grep -c IO_PAGE_FAULT` stays at 0.
 - [ ] `gmx --version` as a test user shows `GPU support: CUDA`.
 - [ ] *(gpu group)* A short GPU run with `gmx mdrun -ntmpi 1 -ntomp $OMP_NUM_THREADS` uses the GPU.
