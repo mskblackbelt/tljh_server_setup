@@ -418,17 +418,14 @@ To undo everything: `sudo tljh-egress off` (also after a reboot). `sudo tljh-egr
 
 ## SSH logins to the server
 
-By default, any hub user can log in over SSH: hub accounts have no password, but Ubuntu's sshd still accepts a key that the user puts in their own `~/.ssh/authorized_keys`. `config/sshd_tljh_login.conf` limits logins to two Linux groups:
-
-- `jupyterhub-admins`: hub admins (`jupyter-<name>`). TLJH updates it each time a person's server starts, so a new or removed admin counts from then on.
-- `ssh-login`: any other accounts, added by hand.
+By default, any hub user can log in over SSH: hub accounts have no password, but Ubuntu's sshd still accepts a key that the user puts in their own `~/.ssh/authorized_keys`. `config/sshd_tljh_login.conf` limits logins to the Linux group `ssh-login`, whose members you add by hand. Add ordinary login accounts, not hub accounts (`jupyter-<name>`): hub users, hub admins included, work through the hub. SSH from the server *out* to campus is separate; see [Blocking connections into campus](#blocking-connections-into-campus).
 
 The setup script doesn't install this. Do it from an SSH session that you **keep open** until the end. Members first:
 
 ```bash
 sudo groupadd -f ssh-login
 sudo usermod -aG ssh-login <account>          # repeat for each account, your own first
-getent group jupyterhub-admins ssh-login      # your own login must be listed here
+whoami; getent group ssh-login                # your own login must be listed here
 ```
 
 Then set a 10-minute automatic undo, install the rule and load it:
@@ -545,7 +542,7 @@ None of this has been run on the new server yet. Work through these after the fi
 - [ ] With `tljh-egress` blocking: *(student)* `ssh <campus-host>` and `curl -m 5 https://<campus-host>` both fail at once with "No route to host", `curl -I https://pypi.org` works, and a new admin SSH login and the hub through the proxy still work.
 - [ ] After `sudo tljh-egress allow-ssh jupyter-<student>`, `ssh <campus-host>` connects for that student but `curl` to it still fails. Remove them again afterwards.
 - [ ] With a destination-limited exception (`allow-ssh jupyter-<student> <cluster-ip>`), that student can SSH to the cluster but not to another campus machine.
-- [ ] With the SSH login rule in place: a test student with a key in `~/.ssh/authorized_keys` gets "Permission denied", and a hub admin and a member of `ssh-login` can log in.
+- [ ] With the SSH login rule in place: a test student with a key in `~/.ssh/authorized_keys` gets "Permission denied", a hub admin's `jupyter-<name>` account is refused too, and a member of `ssh-login` can log in.
 - [ ] After a reboot, `sudo tljh-egress status` shows "Now: enforce".
 
 ## DMZ reverse proxy and HTTPS
