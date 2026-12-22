@@ -190,8 +190,8 @@ fi
 
 info "Checking the NVIDIA driver"
 if ! { command -v nvidia-smi >/dev/null && nvidia-smi >/dev/null; }; then die "the NVIDIA driver isn't working (nvidia-smi failed). Install it first, e.g.
-    sudo ubuntu-drivers install    # or: sudo apt-get install nvidia-open
-and reboot, then re-run."; fi
+    sudo apt install linux-modules-nvidia-620-open-generic nvidia-driver-620-open
+and reboot, then re-run. Don't install nvidia-dkms-* (see docs/server_setup.md, section 1)."; fi
 nvidia-smi --query-gpu=name,driver_version,compute_cap --format=csv,noheader
 # The newest CUDA the driver supports, from nvidia-smi's header. Older
 # drivers (seen: R595) print "CUDA Version: 13.2"; newer ones (seen: R615)
@@ -216,9 +216,10 @@ warning: the driver supports CUDA $drv_cuda, older than toolkit $CUDA_VERSION.
   GROMACS will still build and run (it's compiled ahead of time for these
   GPUs), but other software that compiles GPU code at run time (PTX JIT,
   e.g. Numba, CuPy or NVRTC built with CUDA $CUDA_VERSION) fails with
-  CUDA_ERROR_UNSUPPORTED_PTX_VERSION. Install a driver from the branch that
-  matches the toolkit (CUDA 13.4 -> R615, 13.3 -> R610, 13.2 -> R595), e.g.
-    sudo apt install nvidia-driver-615-open   # then reboot
+  CUDA_ERROR_UNSUPPORTED_PTX_VERSION. Install a driver from the
+  toolkit's branch or newer (CUDA 13.4 -> R615, 13.3 -> R610, 13.2 -> R595), e.g.
+    sudo apt install linux-modules-nvidia-620-open-generic nvidia-driver-620-open
+  then reboot (don't install nvidia-dkms-*; see docs/server_setup.md, section 1)
   and check that nvidia-smi shows "CUDA (UMD) Version: $CUDA_VERSION" or later.
 WARN
     fi

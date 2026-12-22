@@ -22,7 +22,7 @@ Where things live:
 - The OS, packages, `/opt` (TLJH and conda environments) live on the SSD. Keep it under about 80% full.
 - Root on ZFS was considered and not chosen. The Server installer has no ZFS option in its menus. ZFS root is only possible through an autoinstall file (`layout: zfs`), the Desktop installer (marked experimental) or a manual install. On a single SSD, ZFS can detect corruption but has no second copy to repair it from, so it gains little over btrfs here.
 - Don't touch the two HDDs during the install. They become the ZFS mirror in step 3.
-- Install the NVIDIA driver (R615 or later for CUDA 13.4; see "Before installing" under Running the setup script), then boot with **IOMMU passthrough** (below). Needed for anything that uses both GPUs together, GROMACS included.
+- Install the NVIDIA driver (currently the 620 branch; CUDA 13.4 needs R615 or later) and pin it with the kernel (see [Installing the driver, and what to pin](#installing-the-driver-and-what-to-pin)), then boot with **IOMMU passthrough** (below). Needed for anything that uses both GPUs together, GROMACS included.
 
 #### IOMMU passthrough for the two GPUs
 
@@ -49,7 +49,61 @@ Passthrough only stops the IOMMU from checking ordinary device DMA, which matter
 
 #### Driver and toolkit versions
 
-`nvidia-smi`'s "CUDA Version" ("CUDA UMD Version" on newer drivers such as R615) is the newest CUDA the *driver* supports, not the installed toolkit. A driver older than the toolkit still runs code compiled ahead of time (GROMACS here), but anything that compiles GPU code at run time (PTX JIT: Numba, CuPy, NVRTC) fails with `CUDA_ERROR_UNSUPPORTED_PTX_VERSION` (error 222). Found Oct 2026: with the R595 driver (CUDA 13.2) and toolkit 13.4, cuda-samples' `dsl`, `simple` and `uvmlite` failed and `ptxjit` was waived; with R615 all 134 sample runs pass. Branches per toolkit are in NVIDIA's [CUDA release notes](https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html) (13.4 → R615, 13.3 → R610, 13.2 → R595); `tljh-install-gromacs` warns when the driver is older than the toolkit. After any driver change, reboot and re-check `simpleP2P` and `ctest` in the GROMACS build folder (or reinstall GROMACS).
+`nvidia-smi`'s "CUDA Version" ("CUDA UMD Version" on newer drivers such as R615) is the newest CUDA the *driver* supports, not the installed toolkit. A driver older than the toolkit still runs code compiled ahead of time (GROMACS here), but anything that compiles GPU code at run time (PTX JIT: Numba, CuPy, NVRTC) fails with `CUDA_ERROR_UNSUPPORTED_PTX_VERSION` (error 222). Found Oct 2026: with the R595 driver (CUDA 13.2) and toolkit 13.4, cuda-samples' `dsl`, `simple` and `uvmlite` failed and `ptxjit` was waived; with R615 all 134 sample runs pass. Branches per toolkit are in NVIDIA's [CUDA release notes](https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html) (13.4 → R615, 13.3 → R610, 13.2 → R595); a newer branch also works, and the server's 620.73.04 driver reports CUDA 13.5. `tljh-install-gromacs` warns when the driver is older than the toolkit. After any driver change, reboot and re-check `simpleP2P` and `ctest` in the GROMACS build folder (or reinstall GROMACS).
+
+#### Installing the driver, and what to pin
+
+Install the driver together with Ubuntu's prebuilt, signed kernel modules, then reboot:
+
+```bash
+sudo apt install linux-modules-nvidia-620-open-generic nvidia-driver-620-open
+```
+
+Always name both packages. `nvidia-driver-620-open` needs either the prebuilt modules or `nvidia-dkms-620-open`, and given the driver alone, apt picks DKMS (or, once DKMS is blocked as below, possibly modules for a different kernel). (If the kernel was installed as `linux-generic-hwe-26.04`, use `linux-modules-nvidia-620-open-generic-hwe-26.04`.) `nvidia-driver-615-open` is now only a transitional package that pulls in 620.
+
+> **Warning: don't install `nvidia-dkms-*`,** directly or with `ubuntu-drivers install --include-dkms`. It builds the same modules that the prebuilt packages already supply. On 2026-12-22 having both left kernel 7.0.0-56 unconfigured after an upgrade; removing `nvidia-dkms-620-open` fixed it. If it happens again, don't reboot until `sudo dpkg --configure -a` finishes cleanly and `/boot/initrd.img-<new version>` exists.
+
+The pins below let `sudo apt-get update && sudo apt-get upgrade` update everything else while the kernel, NVIDIA driver and CUDA toolkit stay put. Those three are held as one set: with only the driver held, a new kernel could arrive without matching NVIDIA modules.
+
+1. Only on a machine upgraded from 615: drop the transitional package. Confirm only if `nvidia-driver-615-open` is the only package being removed.
+
+   ```bash
+   sudo apt-mark manual nvidia-driver-620-open linux-modules-nvidia-620-open-generic
+   sudo apt-get remove nvidia-driver-615-open
+   ```
+
+2. Block DKMS and NVIDIA's own driver packages (the CUDA repository's `nvidia-open` and `cuda-drivers` conflict with Ubuntu's):
+
+   ```bash
+   sudo tee /etc/apt/preferences.d/nvidia-no-dkms.pref >/dev/null <<'EOF'
+   Package: nvidia-dkms-* nvidia-open* cuda-drivers*
+   Pin: release a=*
+   Pin-Priority: -1
+   EOF
+   apt-cache policy nvidia-dkms-620-open    # "Candidate: (none)"
+   ```
+
+3. Hold the installed kernel, NVIDIA and CUDA toolkit packages:
+
+   ```bash
+   dpkg-query -W -f='${db:Status-Status} ${binary:Package}\n' \
+     | awk '$1=="installed"{print $2}' \
+     | grep -E '^linux-(image-|headers-|tools-)?generic(-hwe-[0-9.]+)?$|nvidia.*-620(-|:|$)|^cuda-toolkit' \
+     | xargs sudo apt-mark hold
+   apt-mark showhold        # kernel metapackages, *nvidia*-620*, cuda-toolkit-*
+   apt-get -s upgrade       # dry run: none of these are upgraded
+   ```
+
+**Updating the held set.** Held packages get no security fixes, so do this at least monthly, and promptly for a serious kernel or NVIDIA advisory:
+
+```bash
+apt-mark showhold | xargs sudo apt-mark unhold    # releases every hold, including any you set for other reasons
+sudo apt-get update
+apt-get -s upgrade --with-new-pkgs                # review: kernel and NVIDIA modules move together, no nvidia-dkms-*
+sudo apt-get upgrade --with-new-pkgs
+```
+
+Then repeat step 3, reboot, and re-run `simpleP2P` (above). When moving to a newer driver branch, change `620` in the install command and in step 3's filter.
 
 ### 2. Time sync (chrony)
 
@@ -198,7 +252,7 @@ Hardware it's tuned for: AMD Threadripper PRO 7975WX (32 cores, 64 threads), 128
 - [ ] **Base system done** (sections 1–3 above): Ubuntu installed, the `tank` pool exists, and `/home` is on it.
 - [ ] **Clock correct** (`timedatectl status`). NTP is waiting on IT (section 2), so set it by hand if needed. Downloads and certificate checks fail when the clock is far off.
 - [ ] **Gaussian 16 (optional):** the Gaussian binary archive (currently the B.01 AVX2 build, `AVX2.zip`) is copied to the server. Note its path; the script asks for it.
-- [ ] **GROMACS (optional):** the NVIDIA driver is installed, from the branch that matches the CUDA toolkit in `config/gromacs_build.conf` (CUDA 13.4 needs R615: `sudo apt install nvidia-driver-615-open`, then reboot), and `nvidia-smi` shows "CUDA UMD Version: 13.4" or later. Don't use `sudo ubuntu-drivers install` here; it may pick an older branch. Use Ubuntu's `nvidia-driver-*-open` packages (signed modules that follow kernel updates), not NVIDIA's `nvidia-open`/`cuda-drivers` from the CUDA repository; the two conflict. The server must also boot with `iommu=pt` (section 1). The script installs the CUDA toolkit itself.
+- [ ] **GROMACS (optional):** the NVIDIA driver is installed, from a branch at least as new as the CUDA toolkit in `config/gromacs_build.conf` needs (CUDA 13.4 needs R615 or later; use 620: `sudo apt install linux-modules-nvidia-620-open-generic nvidia-driver-620-open`, then reboot), and `nvidia-smi` shows "CUDA UMD Version: 13.4" or later. Don't use `sudo ubuntu-drivers install` here; it may pick an older branch. Don't install `nvidia-dkms-*` either; see the warning and pins in [section 1](#installing-the-driver-and-what-to-pin). Use Ubuntu's `nvidia-driver-*-open` packages (signed modules that follow kernel updates), not NVIDIA's `nvidia-open`/`cuda-drivers` from the CUDA repository; the two conflict. The server must also boot with `iommu=pt` (section 1). The script installs the CUDA toolkit itself.
 - [ ] **Disk space on the SSD:** `df -h /` shows plenty free. TeX Live, the CUDA toolkit, the conda environments and the GROMACS build all go there; 60 GB or more free is a rough estimate, not a measured figure.
 - [ ] **Outbound network:** `curl -I https://<host>` works for tljh.jupyter.org, github.com, pypi.org, conda.anaconda.org and cdn.playwright.dev, and for GROMACS also ftp.gromacs.org, www.fftw.org and developer.download.nvidia.com.
 - [ ] **Hub not reachable from outside yet.** Admin names are approved automatically for whoever signs up first, and the hub serves plain HTTP until the DMZ proxy and HTTPS are set up.
